@@ -1,5 +1,7 @@
 package com.icarocomix.icaromanagertv.mobile.launch
 
+import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.icarocomix.icaromanagertv.common.atv.AtvRemoteProtocol
@@ -21,6 +23,8 @@ import java.security.interfaces.RSAPublicKey
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 
 /** Esito negativo di un'operazione verso il servizio di controllo remoto della TV. */
 class AtvException(val reason: Reason, message: String, cause: Throwable? = null) : IOException(message, cause) {
@@ -48,6 +52,12 @@ class AtvException(val reason: Reason, message: String, cause: Throwable? = null
     }
 
     val retryable: Boolean get() = reason == Reason.UNREACHABLE || reason == Reason.REFUSED
+}
+
+/** Come il telefono si presenta alla TV sul canale dei comandi (modello, produttore, versione dell'app). */
+internal fun atvDeviceInfo(context: Context): AtvLauncher.DeviceInfo {
+    val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0"
+    return AtvLauncher.DeviceInfo(Build.MODEL ?: "Android", Build.MANUFACTURER ?: "Android", version)
 }
 
 /** Apertura dei socket TLS verso la TV con traduzione degli errori di rete in [AtvException]. */
@@ -107,6 +117,22 @@ internal object AtvSockets {
     fun write(output: OutputStream, message: ByteArray) {
         output.write(ProtoFraming.frame(message))
         output.flush()
+    }
+
+    /**
+     * Chiude [socket] su un thread di I/O. Con TLS 1.3 la chiusura invia alla TV il messaggio di
+     * fine sessione: sul main thread Android la vieta con NetworkOnMainThreadException (un errore
+     * di runtime, non un'IOException), che faceva fallire un abbinamento appena accettato dalla TV
+     * e poteva far terminare l'app. Così la chiusura si può chiedere da qualunque thread.
+     */
+    fun closeInBackground(socket: Socket) {
+        Dispatchers.IO.asExecutor().execute {
+            try {
+                socket.close()
+            } catch (e: Exception) {
+                Log.d(TAG, "Chiusura del canale con la TV: ${e.message}")
+            }
+        }
     }
 
     private fun Closeable.closeQuietly() {
@@ -175,11 +201,9 @@ class AtvPairing(private val identity: AtvIdentity, val host: String) : Closeabl
         return serverFingerprint
     }
 
+    /** Sicura da qualunque thread: la chiusura vera avviene su un thread di I/O. */
     override fun close() {
-        try {
-            socket?.close()
-        } catch (_: IOException) {
-        }
+        socket?.let(AtvSockets::closeInBackground)
         socket = null
     }
 
@@ -293,7 +317,8 @@ class AtvLauncher(private val identity: AtvIdentity) {
                 is RemoteInbound.Ping -> AtvSockets.write(output, AtvRemoteProtocol.remotePingResponse(msg.value))
                 is RemoteInbound.Start -> started = msg.started
                 RemoteInbound.Error -> throw AtvException(AtvException.Reason.PROTOCOL, "La TV ha rifiutato la configurazione del telefono")
-                RemoteInbound.Other -> Unit
+                // Volume e app in primo piano servono solo al telecomando persistente.
+                is RemoteInbound.Volume, is RemoteInbound.CurrentApp, RemoteInbound.Other -> Unit
             }
         }
     }

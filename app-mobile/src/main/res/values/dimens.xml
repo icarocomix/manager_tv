@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Icona dei riquadri delle app nella scheda Telecomando (icone vere, logo incluso o monogramma). -->
+    <dimen name="app_tile_icon">40dp</dimen>
+</resources>

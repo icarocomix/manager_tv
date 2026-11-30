@@ -7,6 +7,7 @@ import com.icarocomix.icaromanagertv.common.log.AppLogs
 import com.icarocomix.icaromanagertv.tv.controller.BrowserController
 import com.icarocomix.icaromanagertv.tv.controller.MediaLauncher
 import com.icarocomix.icaromanagertv.tv.diagnostics.LogExporter
+import com.icarocomix.icaromanagertv.tv.install.ApkInstaller
 import com.icarocomix.icaromanagertv.tv.playback.PlaybackController
 import com.icarocomix.icaromanagertv.tv.playback.ProgressStore
 import com.icarocomix.icaromanagertv.tv.storage.FileOperations
@@ -37,6 +38,10 @@ class TvApp : Application() {
     lateinit var playback: PlaybackController
         private set
     lateinit var files: FileOperations
+        private set
+
+    /** Installazione degli APK presenti sui dischi (v1.12); usato anche dal ricevitore dell'esito. */
+    lateinit var apkInstaller: ApkInstaller
         private set
 
     /** Esportazione dei log (pulsante della TV ed endpoint HTTP per il telefono). */
@@ -88,6 +93,8 @@ class TvApp : Application() {
         // segnalato con un toast che arriva anche al telefono.
         val uiLauncher = UiLauncher(this) { message -> controller.announce(message) }
         controller.uiLauncher = uiLauncher::bringToFront
+        apkInstaller = ApkInstaller(this, files, uiLauncher)
+        controller.apkInstaller = apkInstaller
         registerActivityLifecycleCallbacks(ForegroundTracker)
     }
 

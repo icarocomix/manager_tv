@@ -13,6 +13,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Visibilità dei pacchetti (Android 11+): solo per mostrare nella scheda Telecomando l'icona
+         vera delle app di streaming, se installate anche sul telefono. Nessun permesso richiesto. -->
+    <queries>
+        <package android:name="com.netflix.mediaclient" />
+        <package android:name="com.disney.disneyplus" />
+        <package android:name="com.amazon.avod.thirdpartyclient" />
+    </queries>
+
     <!-- usesCleartextTraffic: il server della TV parla HTTP/WebSocket in chiaro in rete locale
          (indirizzi IP privati, non elencabili in una network security config). -->
     <application

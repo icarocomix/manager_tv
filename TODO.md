@@ -265,3 +265,28 @@ fallisce per il permesso mancante; `installa-tv.sh` li concede già via ADB.
 > Esito fase 16: test `:common` OK, assembleDebug tv+mobile OK, `distApk` OK (v1.9.1, versionCode 13).
 > Da fare sull'hardware reale: procedura permessi al primo avvio dopo l'aggiornamento; copia/sposta/
 > rinomina/elimina e caricamento su USB; richiesta che ricompare dopo un rifiuto; autoplay visibile.
+
+## Fase 17 — Telecomando generale (v1.10.0): verifiche aperte sull'hardware
+Implementazione, test (`:common` 38/38, `:app-mobile` 14/14) e `distApk` completati; decisioni in
+`docs/telecomando-generale.md`.
+- [x] v1.10.1: abbinamento segnalato come fallito (NetworkOnMainThreadException alla chiusura del canale) — corretto
+- [ ] Abbinamento dalla scheda Telecomando, poi pad/Home/Indietro con Manager TV chiusa
+- [ ] Accensione dallo standby (impostazione «rete in standby» della TV) e stato acceso/standby
+- [ ] Volume di sistema: valore mostrato, tasti volume del telefono sulla scheda Telecomando
+- [ ] App rapide (Netflix, Disney+, Prime Video, YouTube) e ripiego per pacchetto
+- [ ] Manager TV in primo piano: pad con la semantica dell'elenco; altra app in primo piano: pad di sistema
+- [ ] Ripresa della sessione dopo standby, cambio di rete e rientro dal background
+
+## Fase 18 — Riquadri delle app con icone, Palinsesto (v1.11.0): aperti
+Riquadri arrotondati con icone e Palinsesto al posto di YouTube completati (test `:app-mobile`
+15/15, `distApk` OK).
+- [ ] Deep link `palinsesto://open` nel progetto tubo (in attesa di conferma: progetto esterno)
+- [ ] Verifica sulla TV dell'apertura di Palinsesto e delle icone nei riquadri
+
+## Fase 19 — Selezione multipla e installazione APK (v1.12.0): verifiche aperte sull'hardware
+Implementazione, test (`:common` 40/40, `:app-mobile` 15/15) e `distApk` completati; decisioni in
+`docs/sincronizzazione-operazioni-file-trasferimenti.md`.
+- [ ] Aggiornare **entrambe** le app (le operazioni multiple richiedono la TV 1.12)
+- [ ] Selezione multipla: copia/taglia/incolla, eliminazione con annullamento, Seleziona tutto con filtro
+- [ ] Scaricamento di più file in una cartella del telefono
+- [ ] APK dal telefono: permesso «Installa app sconosciute», conferma in primo piano con app in background, esito su telefono

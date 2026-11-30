@@ -29,7 +29,8 @@ import javax.security.auth.x500.X500Principal
  */
 class AtvIdentity {
 
-    private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    // Apertura pigra: l'identità si crea con il ViewModel, il KeyStore serve solo al primo collegamento.
+    private val keyStore: KeyStore by lazy { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) } }
 
     /** Certificato del telefono, creato al primo uso. */
     @Synchronized

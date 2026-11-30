@@ -16,7 +16,7 @@
     <string name="menu_choose_tv">Scegli TV</string>
     <string name="menu_open_on_tv">Apri l\'app sulla TV</string>
     <string name="open_on_tv_sent">Apertura di Manager TV sulla TV…</string>
-    <string name="menu_pair_tv">Abbina la TV (facoltativo)…</string>
+    <string name="menu_pair_tv">Abbina la TV (telecomando generale)…</string>
 
     <!-- Apertura dell'app sulla TV con l'app chiusa: abbinamento con il servizio di sistema della TV -->
     <string name="pair_title">Apertura dell\'app sulla TV</string>
@@ -137,6 +137,62 @@
     <string name="transfer_notification_title">Manager TV · trasferimento</string>
     <string name="transfer_size_unknown">dimensione sconosciuta</string>
 
-    <string name="credits_description_mobile">Telecomando per Manager TV: trova da solo la TV nella rete Wi-Fi di casa, mostra in tempo reale le cartelle dei dischi USB collegati al televisore e permette di cercare con la tastiera del telefono, avviare video, musica e foto sulla TV e comandarne il player: pausa, salti, file precedente e successivo, ripresa dal punto interrotto e riproduzione automatica.</string>
+    <string name="credits_description_mobile">Telecomando per Manager TV: trova da solo la TV nella rete Wi-Fi di casa, mostra in tempo reale le cartelle dei dischi USB collegati al televisore e permette di cercare con la tastiera del telefono, avviare video, musica e foto sulla TV e comandarne il player: pausa, salti, file precedente e successivo, ripresa dal punto interrotto e riproduzione automatica. Funziona anche come telecomando generale della TV Android TV / Google TV (navigazione, Home, accensione, volume, tasti multimediali, avvio di Netflix, Disney+, Prime Video e Palinsesto) tramite il servizio di controllo remoto di sistema, anche con Manager TV chiusa.</string>
     <string name="credits_libraries_mobile">Realizzata con AndroidX e OkHttp (Apache 2.0).</string>
+
+    <!-- Telecomando generale (v1.10): servizio di sistema della TV + companion. -->
+    <string name="nav_remote">Telecomando</string>
+    <string name="nav_files">File manager</string>
+    <string name="remote_pair">Abbina</string>
+    <string name="remote_power">Accendi o spegni la TV</string>
+    <string name="remote_input">Sorgente</string>
+    <string name="remote_settings">Impostazioni della TV</string>
+    <string name="remote_system_home">Schermata Home della TV</string>
+    <string name="remote_volume_up">Alza il volume</string>
+    <string name="remote_volume_down">Abbassa il volume</string>
+    <string name="remote_mute">Muto</string>
+    <string name="remote_play_pause">Play / pausa</string>
+    <string name="remote_rewind">Indietro veloce</string>
+    <string name="remote_forward">Avanti veloce</string>
+    <string name="remote_previous">Precedente</string>
+    <string name="remote_next">Successivo</string>
+    <string name="remote_apps">App</string>
+    <string name="app_netflix">Netflix</string>
+    <string name="app_disney_plus">Disney+</string>
+    <string name="app_prime_video">Prime Video</string>
+    <string name="app_palinsesto">Palinsesto</string>
+    <string name="app_manager_tv">Manager TV</string>
+    <string name="remote_volume_value">Volume %1$d / %2$d</string>
+    <string name="remote_volume_muted">Volume: muto</string>
+    <string name="remote_state_not_paired">Telecomando generale non abbinato: senza abbinamento i tasti funzionano solo con Manager TV aperta sulla TV.</string>
+    <string name="remote_state_stopped">Telecomando di %1$s in pausa</string>
+    <string name="remote_state_connecting">Collegamento al telecomando di %1$s…</string>
+    <string name="remote_state_ready">Telecomando collegato a %1$s</string>
+    <string name="remote_state_standby">%1$s è in standby: premi Accendi</string>
+    <string name="remote_state_waiting">%1$s non risponde (spenta o in standby profondo?): nuovo tentativo tra %2$d s</string>
+    <string name="remote_state_refused">%1$s: servizio di controllo remoto non ancora attivo, nuovo tentativo tra %2$d s</string>
+    <string name="remote_state_needs_pairing">%1$s non riconosce più il telefono: abbinala di nuovo</string>
+    <string name="remote_state_companion">Manager TV collegata (%1$s)</string>
+    <string name="remote_not_paired">Per comandare la TV anche senza Manager TV abbina il telefono con «Abbina» nella schermata Telecomando.</string>
+    <string name="remote_needs_pairing">La TV non riconosce più il telefono: rifai l\'abbinamento.</string>
+    <string name="remote_unreachable">La TV non risponde. Se è in standby profondo, attiva sulla TV «Rete in standby» o «Accensione remota» (il nome dipende dal modello).</string>
+
+    <!-- Selezione multipla e installazione di APK (v1.12). -->
+    <plurals name="sel_count">
+        <item quantity="one">%1$d selezionato</item>
+        <item quantity="other">%1$d selezionati</item>
+    </plurals>
+    <string name="sel_close">Chiudi la selezione</string>
+    <string name="action_select_all">Seleziona tutto</string>
+    <string name="sel_hint">Selezione: tocca le voci da aggiungere o togliere</string>
+    <string name="delete_many_title">Eliminare %1$d elementi dalla TV?</string>
+    <string name="delete_many_message">Le cartelle vengono eliminate con tutto il contenuto. L\'operazione non si può annullare.</string>
+    <string name="multi_needs_tv_update">Per operare su più voci insieme aggiorna Manager TV sulla TV (versione 1.12 o successiva).</string>
+    <string name="sel_volumes_skipped">Gli archivi non si possono selezionare</string>
+    <string name="download_only_files">Seleziona almeno un file: le cartelle non si scaricano</string>
+    <string name="download_folders_skipped">Le cartelle non si scaricano: %1$d file in coda</string>
+    <string name="download_queued">%1$d file in coda per lo scaricamento</string>
+    <string name="download_failed_create">Impossibile creare «%1$s» nella cartella scelta</string>
+    <string name="clip_copy_many">Appunti: %1$d elementi (copia)</string>
+    <string name="clip_move_many">Appunti: %1$d elementi (sposta)</string>
 </resources>

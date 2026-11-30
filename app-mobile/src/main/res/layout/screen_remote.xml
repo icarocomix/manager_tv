@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Telecomando generale della TV: funziona con il servizio di sistema della TV (abbinamento) anche
+     senza Manager TV in esecuzione, e con Manager TV collegata per la navigazione nell'app. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="16dp">
+
+        <!-- Stato dei due canali e abbinamento su richiesta. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingVertical="6dp">
+
+                <TextView
+                    android:id="@+id/remote_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp"
+                    tools:text="Telecomando collegato a Salotto" />
+
+                <TextView
+                    android:id="@+id/remote_companion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:visibility="gone"
+                    tools:text="Manager TV collegata (Salotto)"
+                    tools:visibility="visible" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/remote_pair"
+                style="@style/Widget.AppCompat.Button.Borderless.Colored"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/remote_pair"
+                android:textAllCaps="false"
+                android:visibility="gone"
+                tools:visibility="visible" />
+        </LinearLayout>
+
+        <!-- Tasti di sistema. -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/remote_power"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_power"
+                android:src="@drawable/ic_power" />
+
+            <ImageButton
+                android:id="@+id/remote_input"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_input"
+                android:src="@drawable/ic_tv" />
+
+            <ImageButton
+                android:id="@+id/remote_settings"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_settings"
+                android:src="@drawable/ic_settings" />
+        </LinearLayout>
+
+        <!-- Pad: stessi tasti del file manager; qui la casetta è la Home di sistema della TV. -->
+        <include
+            android:id="@+id/remote_pad"
+            layout="@layout/view_pad"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" />
+
+        <!-- Volume di sistema. -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/remote_volume_down"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_volume_down"
+                android:src="@drawable/ic_volume_down" />
+
+            <ImageButton
+                android:id="@+id/remote_mute"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_mute"
+                android:src="@drawable/ic_volume_off" />
+
+            <ImageButton
+                android:id="@+id/remote_volume_up"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_volume_up"
+                android:src="@drawable/ic_volume_up" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/remote_volume_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone"
+            tools:text="Volume 12 / 100"
+            tools:visibility="visible" />
+
+        <!-- Tasti multimediali: vanno all'app in riproduzione (o al player di Manager TV). -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/remote_previous"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_previous"
+                android:src="@drawable/ic_skip_previous" />
+
+            <ImageButton
+                android:id="@+id/remote_rewind"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_rewind"
+                android:src="@drawable/ic_fast_rewind" />
+
+            <ImageButton
+                android:id="@+id/remote_play_pause"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_play_pause"
+                android:src="@drawable/ic_play" />
+
+            <ImageButton
+                android:id="@+id/remote_forward"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_forward"
+                android:src="@drawable/ic_fast_forward" />
+
+            <ImageButton
+                android:id="@+id/remote_next"
+                style="@style/Widget.IcaroManager.PlayerButton"
+                android:contentDescription="@string/remote_next"
+                android:src="@drawable/ic_skip_next" />
+        </LinearLayout>
+
+        <!-- Avvio rapido delle app. -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/remote_apps"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/app_netflix"
+                style="@style/Widget.IcaroManager.AppTile"
+                android:text="@string/app_netflix" />
+
+            <TextView
+                android:id="@+id/app_disney_plus"
+                style="@style/Widget.IcaroManager.AppTile"
+                android:text="@string/app_disney_plus" />
+
+            <TextView
+                android:id="@+id/app_prime_video"
+                style="@style/Widget.IcaroManager.AppTile"
+                android:text="@string/app_prime_video" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/app_palinsesto"
+                style="@style/Widget.IcaroManager.AppTile"
+                android:text="@string/app_palinsesto" />
+
+            <TextView
+                android:id="@+id/app_manager_tv"
+                style="@style/Widget.IcaroManager.AppTile"
+                android:text="@string/app_manager_tv" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_margin="4dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

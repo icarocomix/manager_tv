@@ -56,6 +56,8 @@ if (( SDK >= 30 )); then
     "${ADB[@]}" shell appops set --uid "$PACKAGE" MANAGE_EXTERNAL_STORAGE allow || echo "  (accesso a tutti i file non concesso)"
 fi
 "${ADB[@]}" shell appops set "$PACKAGE" SYSTEM_ALERT_WINDOW allow || echo "  (sovrapposizione non concessa)"
+# Installazione degli APK copiati sui dischi (v1.12): «Installa app sconosciute».
+"${ADB[@]}" shell appops set "$PACKAGE" REQUEST_INSTALL_PACKAGES allow || echo "  (installazione di app non concessa)"
 
 echo "» Esclusione dall'ottimizzazione della batteria…"
 "${ADB[@]}" shell dumpsys deviceidle whitelist "+$PACKAGE" >/dev/null 2>&1 || echo "  (non disponibile su questa TV)"

@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContract
 import android.text.Editable
@@ -47,6 +49,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.icarocomix.icaromanagertv.common.log.AppLogs
 import com.icarocomix.icaromanagertv.common.files.FileNames
+import com.icarocomix.icaromanagertv.common.protocol.AppVersions
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.common.protocol.Entry
 import com.icarocomix.icaromanagertv.common.protocol.EntryKind
@@ -55,7 +58,6 @@ import com.icarocomix.icaromanagertv.common.protocol.TvStatus
 import com.icarocomix.icaromanagertv.common.protocol.Listing
 import com.icarocomix.icaromanagertv.common.protocol.PlaybackState
 import com.icarocomix.icaromanagertv.common.protocol.PlayerAction
-import com.icarocomix.icaromanagertv.common.protocol.RemoteKey
 import com.icarocomix.icaromanagertv.common.protocol.RemoteState
 import com.icarocomix.icaromanagertv.common.protocol.TvView
 import com.icarocomix.icaromanagertv.common.protocol.UiCommand
@@ -68,11 +70,18 @@ import com.icarocomix.icaromanagertv.mobile.R
 import com.icarocomix.icaromanagertv.mobile.client.Connection
 import com.icarocomix.icaromanagertv.mobile.discovery.TvEndpoint
 import com.icarocomix.icaromanagertv.mobile.launch.StartState
+import com.icarocomix.icaromanagertv.mobile.remote.NavKey
+import com.icarocomix.icaromanagertv.mobile.remote.TvCommand
+import com.icarocomix.icaromanagertv.mobile.remote.VolumeKey
 import com.icarocomix.icaromanagertv.mobile.transfer.TransferCenter
 import com.icarocomix.icaromanagertv.mobile.transfer.TransferJob
 import com.icarocomix.icaromanagertv.mobile.transfer.TransferState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.icarocomix.icaromanagertv.common.R as CommonR
 
 /**
@@ -123,8 +132,23 @@ class MainActivity : AppCompatActivity() {
     private class UploadRequest(val tv: TvEndpoint, val seq: Int, val move: Boolean)
     private class DownloadRequest(val tv: TvEndpoint, val seq: Int, val index: Int, val name: String, val size: Long)
 
+    private class FolderDownloadRequest(val tv: TvEndpoint, val seq: Int, val files: List<Pair<Int, Entry>>, val skippedFolders: Int)
+
+    /** Cartella del telefono in cui scaricare più file (v1.12). */
+    private val pickDownloadFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val request = pendingFolderDownload
+        pendingFolderDownload = null
+        if (request == null || tree == null) return@registerForActivityResult
+        selection.clear()
+        startFolderDownload(request, tree)
+    }
+
     private var pendingUpload: UploadRequest? = null
     private var pendingDownload: DownloadRequest? = null
+    private var pendingFolderDownload: FolderDownloadRequest? = null
+
+    /** Selezione multipla del file manager (v1.12). */
+    private lateinit var selection: FileSelection
 
     private lateinit var toolbar: Toolbar
     private lateinit var banner: View
@@ -188,6 +212,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playerVolumeValue: TextView
     private lateinit var playerVolumeMute: ImageButton
 
+    // Navigazione principale (v1.10): telecomando generale / file manager.
+    private enum class Tab { REMOTE, FILES }
+
+    private lateinit var remoteScreen: View
+    private lateinit var remotePanel: RemoteScreen
+    private lateinit var navRemote: Button
+    private lateinit var navFiles: Button
+    private var currentTab = Tab.REMOTE
+
+    /** L'utente ha già scelto una scheda: l'avvio non deve più cambiarla da solo. */
+    private var userChoseTab = false
+
     /** Schermata mostrata: solo locale, cambiarla non tocca la riproduzione sulla TV. */
     private var showingPlayer = false
     private var wasPlaybackActive = false
@@ -220,7 +256,10 @@ class MainActivity : AppCompatActivity() {
         applyWindowInsets()
         bindViews()
         bindPlayerViews()
+        bindNavigation()
         showingPlayer = savedInstanceState?.getBoolean(KEY_SHOWING_PLAYER) ?: false
+        val savedTab = savedInstanceState?.getString(STATE_TAB)?.let { name -> Tab.entries.firstOrNull { it.name == name } }
+        currentTab = savedTab ?: Tab.REMOTE
         // Dopo una rotazione non devo trattare la riproduzione già in corso come "appena iniziata".
         wasPlaybackActive = viewModel.client.playback.value.active
         applyScreen()
@@ -245,10 +284,37 @@ class MainActivity : AppCompatActivity() {
                 launch { viewModel.client.status.collect(::renderFileStatus) }
                 launch { TransferCenter.state.collect(::renderTransfer) }
                 launch { TransferCenter.events.collect { toast(it) } }
+                launch {
+                    combine(viewModel.client.connection, viewModel.systemRemote.state, viewModel.systemRemote.status, ::Triple)
+                        .collect { (connection, state, tv) -> remotePanel.render(connection, state, tv) }
+                }
+            }
+        }
+
+        // Avvio: il telecomando generale è la schermata iniziale, perché funziona anche senza
+        // Manager TV sulla TV. Se l'ultima schermata usata era il file manager e l'app TV si
+        // collega subito, torno lì (solo se nel frattempo l'utente non ha scelto da sé).
+        if (savedTab == null && lastTabPreference() == Tab.FILES) {
+            lifecycleScope.launch {
+                val connected = withTimeoutOrNull(STARTUP_COMPANION_WAIT_MS) {
+                    viewModel.client.connection.first { it is Connection.Connected }
+                } != null
+                if (connected && !userChoseTab) selectTab(Tab.FILES, byUser = false)
             }
         }
 
         onBackPressedDispatcher.addCallback(this) {
+            // Dal telecomando generale "Indietro" del telefono esce dall'app: l'Indietro della
+            // TV è il tasto del pad.
+            if (currentTab == Tab.REMOTE) {
+                finish()
+                return@addCallback
+            }
+            // In selezione multipla "Indietro" chiude la selezione, come nei file manager di sistema.
+            if (selection.active) {
+                selection.clear()
+                return@addCallback
+            }
             // Dalla schermata del player "Indietro" torna al file manager: la TV continua.
             if (showingPlayer) {
                 showBrowser()
@@ -272,6 +338,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_SHOWING_PLAYER, showingPlayer)
+        outState.putString(STATE_TAB, currentTab.name)
     }
 
     override fun onDestroy() {
@@ -336,6 +403,8 @@ class MainActivity : AppCompatActivity() {
         adapter = EntryAdapter(
             focusable = false,
             onOpen = { index ->
+                // In selezione il tocco spunta la voce invece di aprirla.
+                if (selection.onTap(index)) return@EntryAdapter
                 val seq = viewModel.client.listing.value?.seq ?: return@EntryAdapter
                 send(ClientMessage.Open(seq, index))
             },
@@ -344,14 +413,19 @@ class MainActivity : AppCompatActivity() {
                 list.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 send(ClientMessage.Select(seq, index))
             },
-            // Pressione prolungata: evidenzio la voce sulla TV e apro le operazioni sui file.
+            // Pressione prolungata (v1.12): entra nella selezione multipla (o spunta la voce),
+            // evidenziandola anche sulla TV; le operazioni sono nella barra di selezione.
             onLongPress = { index ->
                 val seq = viewModel.client.listing.value?.seq ?: return@EntryAdapter
-                list.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                send(ClientMessage.Select(seq, index))
-                showFileActions(index)
+                if (viewModel.client.status.value == null) {
+                    toast(getString(R.string.fileops_unsupported))
+                    return@EntryAdapter
+                }
+                if (!selection.active) send(ClientMessage.Select(seq, index), silent = true)
+                selection.onLongPress(index)
             },
         )
+        selection = FileSelection(findViewById(R.id.sel_bar), adapter, { viewModel.client.listing.value }, selectionActions)
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
         list.itemAnimator = null
@@ -398,6 +472,30 @@ class MainActivity : AppCompatActivity() {
         }
         bindPad(pad)
     }
+
+    private fun bindNavigation() {
+        remoteScreen = findViewById(R.id.remote_screen)
+        remotePanel = RemoteScreen(remoteScreen, viewModel)
+        navRemote = findViewById(R.id.nav_remote)
+        navFiles = findViewById(R.id.nav_files)
+        navRemote.setOnClickListener { selectTab(Tab.REMOTE, byUser = true) }
+        navFiles.setOnClickListener { selectTab(Tab.FILES, byUser = true) }
+    }
+
+    private fun selectTab(tab: Tab, byUser: Boolean) {
+        if (byUser) {
+            userChoseTab = true
+            // Ricordo la scelta: decide la schermata del prossimo avvio (vedi onCreate).
+            getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putString(PREF_LAST_TAB, tab.name).apply()
+        }
+        if (tab == currentTab) return
+        currentTab = tab
+        applyScreen()
+    }
+
+    private fun lastTabPreference(): Tab? =
+        getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(PREF_LAST_TAB, null)
+            ?.let { name -> Tab.entries.firstOrNull { it.name == name } }
 
     private fun bindPlayerViews() {
         browserScreen = findViewById(R.id.browser_screen)
@@ -541,6 +639,7 @@ class MainActivity : AppCompatActivity() {
      * l'evento al sistema, che regola il volume del telefono come sempre.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (currentTab == Tab.REMOTE) return dispatchRemoteVolumeKey(event) || super.dispatchKeyEvent(event)
         val action = when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> PlayerAction.VOLUME_UP
             KeyEvent.KEYCODE_VOLUME_DOWN -> PlayerAction.VOLUME_DOWN
@@ -558,6 +657,31 @@ class MainActivity : AppCompatActivity() {
             if (event.repeatCount == 0 || repeatAllowed) {
                 lastVolumeKeyAt = now
                 if (!viewModel.send(ClientMessage.Player(action))) return super.dispatchKeyEvent(event)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Sul telecomando generale i tasti volume del telefono regolano la TV (servizio di sistema,
+     * con il companion come ripiego), con lo stesso diradamento della schermata del player. Se
+     * nessun canale è disponibile li lascio al sistema: regolano il volume del telefono.
+     */
+    private fun dispatchRemoteVolumeKey(event: KeyEvent): Boolean {
+        val volumeKey = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> VolumeKey.UP
+            KeyEvent.KEYCODE_VOLUME_DOWN -> VolumeKey.DOWN
+            KeyEvent.KEYCODE_VOLUME_MUTE -> VolumeKey.MUTE
+            else -> return false
+        }
+        val command = TvCommand.Volume(volumeKey)
+        if (!viewModel.canRoute(command)) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val now = SystemClock.elapsedRealtime()
+            val repeatAllowed = volumeKey != VolumeKey.MUTE && now - lastVolumeKeyAt >= VOLUME_KEY_REPEAT_MS
+            if (event.repeatCount == 0 || repeatAllowed) {
+                lastVolumeKeyAt = now
+                viewModel.command(command)
             }
         }
         return true
@@ -698,13 +822,36 @@ class MainActivity : AppCompatActivity() {
     private fun applyScreen() {
         val active = viewModel.client.playback.value.active
         if (!active) showingPlayer = false
-        playerScreen.visibility = if (showingPlayer) View.VISIBLE else View.GONE
-        browserScreen.visibility = if (showingPlayer) View.GONE else View.VISIBLE
+        val remote = currentTab == Tab.REMOTE
+        remoteScreen.visibility = if (remote) View.VISIBLE else View.GONE
+        playerScreen.visibility = if (!remote && showingPlayer) View.VISIBLE else View.GONE
+        browserScreen.visibility = if (!remote && !showingPlayer) View.VISIBLE else View.GONE
         nowBar.visibility = if (active && !showingPlayer) View.VISIBLE else View.GONE
-        toolbar.title = getString(if (showingPlayer) CommonR.string.now_playing_short else R.string.toolbar_title)
-        if (showingPlayer) {
+        toolbar.title = getString(
+            when {
+                remote -> R.string.nav_remote
+                showingPlayer -> CommonR.string.now_playing_short
+                else -> R.string.toolbar_title
+            },
+        )
+        renderNavigation()
+        // La fascia "ricerca della TV" riguarda il companion: sul telecomando c'è già lo stato.
+        renderConnection(viewModel.client.connection.value)
+        if (remote || showingPlayer) {
             // La tastiera della ricerca non serve sulla schermata del player.
             getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(search.windowToken, 0)
+        }
+    }
+
+    private fun renderNavigation() {
+        val accent = ContextCompat.getColor(this, CommonR.color.accent)
+        val normalText = ContextCompat.getColor(this, CommonR.color.text_secondary)
+        val normalIcon = ContextCompat.getColor(this, CommonR.color.text_primary)
+        for ((button, tab) in listOf(navRemote to Tab.REMOTE, navFiles to Tab.FILES)) {
+            val selected = tab == currentTab
+            button.setTextColor(if (selected) accent else normalText)
+            button.compoundDrawableTintList = ColorStateList.valueOf(if (selected) accent else normalIcon)
+            button.isSelected = selected
         }
     }
 
@@ -789,12 +936,12 @@ class MainActivity : AppCompatActivity() {
      * id, quindi cerco i tasti dentro il contenitore e non nell'intera activity.
      */
     private fun bindPad(container: View) {
-        bindPadKey(container, R.id.pad_up, RemoteKey.UP)
-        bindPadKey(container, R.id.pad_down, RemoteKey.DOWN)
-        bindPadKey(container, R.id.pad_left, RemoteKey.LEFT)
-        bindPadKey(container, R.id.pad_right, RemoteKey.RIGHT)
-        bindPadKey(container, R.id.pad_ok, RemoteKey.OK)
-        bindPadKey(container, R.id.pad_back, RemoteKey.BACK)
+        bindPadKey(container, R.id.pad_up, NavKey.UP)
+        bindPadKey(container, R.id.pad_down, NavKey.DOWN)
+        bindPadKey(container, R.id.pad_left, NavKey.LEFT)
+        bindPadKey(container, R.id.pad_right, NavKey.RIGHT)
+        bindPadKey(container, R.id.pad_ok, NavKey.OK)
+        bindPadKey(container, R.id.pad_back, NavKey.BACK)
         // Home del pad: schermata principale dell'app sulla TV (in primo piano, video in
         // miniatura, archivi), non la sola radice dell'elenco, che con il video a schermo intero
         // cambiava sotto il player senza effetti visibili.
@@ -804,10 +951,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun bindPadKey(container: View, id: Int, key: RemoteKey) {
+    /**
+     * Tasti del pad del file manager e del player: passano dal router, che li consegna al
+     * companion quando Manager TV è in primo piano (semantica dell'elenco invariata) e al servizio
+     * di sistema della TV altrimenti o se il companion è caduto.
+     */
+    private fun bindPadKey(container: View, id: Int, key: NavKey) {
         container.findViewById<ImageButton>(id).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            send(ClientMessage.Key(key))
+            viewModel.command(TvCommand.Nav(key))
         }
     }
 
@@ -819,7 +971,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderConnection(connection: Connection) {
         val connected = connection is Connection.Connected
-        banner.visibility = if (connected) View.GONE else View.VISIBLE
+        banner.visibility = if (connected || currentTab == Tab.REMOTE) View.GONE else View.VISIBLE
         bannerProgress.visibility = if (connection is Connection.Failed) View.GONE else View.VISIBLE
         bannerText.text = when (connection) {
             Connection.Searching -> getString(R.string.conn_searching)
@@ -846,6 +998,7 @@ class MainActivity : AppCompatActivity() {
         val query = search.text.toString()
         val visible = SearchText.visibleIndices(listing.entries, query)
         val structural = listing.seq != lastSeq
+        selection.onListing(listing.seq)
         adapter.submit(listing, visible, state.selected)
         lastSeq = listing.seq
 
@@ -1014,7 +1167,11 @@ class MainActivity : AppCompatActivity() {
         }
         clipBar.visibility = if (status.hasClip) View.VISIBLE else View.GONE
         if (status.hasClip) {
-            clipText.text = getString(if (status.clipMove) R.string.clip_move else R.string.clip_copy, status.clipName.orEmpty())
+            clipText.text = if (status.clipCount > 1) {
+                getString(if (status.clipMove) R.string.clip_move_many else R.string.clip_copy_many, status.clipCount)
+            } else {
+                getString(if (status.clipMove) R.string.clip_move else R.string.clip_copy, status.clipName.orEmpty())
+            }
             setEnabledLook(clipPaste, !status.busy)
         }
     }
@@ -1028,32 +1185,76 @@ class MainActivity : AppCompatActivity() {
         if (state.permille >= 0) transferProgress.progress = state.permille
     }
 
-    /** Operazioni sulla voce [index] dell'elenco della TV (pressione prolungata). */
-    private fun showFileActions(index: Int) {
-        val listing = viewModel.client.listing.value ?: return
-        val entry = listing.entries.getOrNull(index) ?: return
-        if (entry.kind == EntryKind.VOLUME) return
-        if (viewModel.client.status.value == null) {
-            toast(getString(R.string.fileops_unsupported))
+    /**
+     * Azioni della barra di selezione multipla (v1.12). Con una voce sola il comportamento è
+     * quello di sempre; con più voci serve una TV che le gestisca ([AppVersions.MULTI_FILE_OPS]),
+     * altrimenti avviso invece di lasciare che una TV precedente agisca sulla sola prima voce.
+     */
+    private val selectionActions = object : FileSelection.Actions {
+        override fun copy(seq: Int, indices: List<Int>, move: Boolean) {
+            sendFileOp(if (move) FileOpKind.CUT else FileOpKind.COPY, seq, indices)
+        }
+
+        override fun rename(seq: Int, index: Int) {
+            val entry = viewModel.client.listing.value?.takeIf { it.seq == seq }?.entries?.getOrNull(index) ?: return
+            showRenameDialog(seq, index, entry)
+        }
+
+        override fun delete(seq: Int, indices: List<Int>) {
+            if (indices.size > 1 && !tvSupportsMultiOps()) return toast(getString(R.string.multi_needs_tv_update))
+            val listing = viewModel.client.listing.value?.takeIf { it.seq == seq } ?: return
+            if (indices.size == 1) {
+                val entry = listing.entries.getOrNull(indices.first()) ?: return
+                confirmDelete(seq, indices.first(), entry)
+            } else {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(getString(R.string.delete_many_title, indices.size))
+                    .setMessage(R.string.delete_many_message)
+                    .setPositiveButton(R.string.action_delete) { _, _ ->
+                        sendFileOp(FileOpKind.DELETE, seq, indices)
+                        selection.clear()
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
+            }
+        }
+
+        override fun download(seq: Int, indices: List<Int>) {
+            val listing = viewModel.client.listing.value?.takeIf { it.seq == seq } ?: return
+            val files = indices.mapNotNull { i -> listing.entries.getOrNull(i)?.takeIf { !it.kind.isContainer }?.let { i to it } }
+            when {
+                files.isEmpty() -> toast(getString(R.string.download_only_files))
+                files.size == 1 -> {
+                    if (indices.size > 1) toast(getString(R.string.download_folders_skipped, 1))
+                    chooseDownload(seq, files.first().first, files.first().second)
+                    selection.clear()
+                }
+                else -> chooseDownloadFolder(seq, files, skippedFolders = indices.size - files.size)
+            }
+        }
+
+        override fun visibleIndices(): IntArray {
+            val listing = viewModel.client.listing.value ?: return IntArray(0)
+            return SearchText.visibleIndices(listing.entries, search.text.toString())
+        }
+
+        override fun message(text: String) = toast(text)
+    }
+
+    /** Operazione su una o più voci: con una sola voce il messaggio resta quello di sempre. */
+    private fun sendFileOp(op: FileOpKind, seq: Int, indices: List<Int>) {
+        if (indices.isEmpty()) return
+        if (indices.size == 1) {
+            send(ClientMessage.FileOp(op, seq, indices.first()))
             return
         }
-        val seq = listing.seq
-        val labels = ArrayList<String>()
-        val actions = ArrayList<() -> Unit>()
-        fun add(label: Int, action: () -> Unit) {
-            labels += getString(label)
-            actions += action
-        }
-        add(R.string.action_copy) { send(ClientMessage.FileOp(FileOpKind.COPY, seq, index)) }
-        add(R.string.action_cut) { send(ClientMessage.FileOp(FileOpKind.CUT, seq, index)) }
-        add(R.string.action_rename) { showRenameDialog(seq, index, entry) }
-        add(R.string.action_delete) { confirmDelete(seq, index, entry) }
-        if (!entry.kind.isContainer) add(R.string.action_download) { chooseDownload(seq, index, entry) }
-        AlertDialog.Builder(this)
-            .setTitle(if (entry.kind.isContainer) getString(R.string.actions_title_folder, entry.name) else entry.name)
-            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        if (!tvSupportsMultiOps()) return toast(getString(R.string.multi_needs_tv_update))
+        send(ClientMessage.FileOp(op, seq, indices.first(), indices = indices))
+    }
+
+    private fun tvSupportsMultiOps(): Boolean {
+        val connected = viewModel.client.connection.value as? Connection.Connected ?: return false
+        return AppVersions.atLeast(connected.serverVersion, AppVersions.MULTI_FILE_OPS)
     }
 
     private fun showRenameDialog(seq: Int, index: Int, entry: Entry) {
@@ -1153,11 +1354,65 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * Scaricamento di più file (v1.12): una sola scelta della cartella di destinazione, poi un
+     * documento per file e un lavoro per file nella coda dei trasferimenti (stesso servizio,
+     * stessa notifica). La TV risolve ogni file dall'elenco [seq] anche se intanto si naviga.
+     */
+    private fun chooseDownloadFolder(seq: Int, files: List<Pair<Int, Entry>>, skippedFolders: Int) {
+        val tv = viewModel.client.connectedTv() ?: return toast(getString(R.string.transfer_no_tv))
+        pendingFolderDownload = FolderDownloadRequest(tv, seq, files, skippedFolders)
+        try {
+            pickDownloadFolder.launch(null)
+        } catch (e: android.content.ActivityNotFoundException) {
+            pendingFolderDownload = null
+            toast(e.message ?: "ActivityNotFoundException")
+        }
+    }
+
+    private fun startFolderDownload(request: FolderDownloadRequest, tree: Uri) {
+        // Permesso persistente: i lavori in coda possono partire dopo la chiusura dell'activity.
+        runCatching {
+            contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        lifecycleScope.launch {
+            val failed = ArrayList<String>()
+            // createDocument è una chiamata al provider (anche remoto, es. Drive): fuori dal main thread.
+            val jobs = withContext(Dispatchers.IO) {
+                request.files.mapNotNull { (index, entry) ->
+                    val dest = createInTree(tree, entry.name)
+                    if (dest == null) failed += entry.name
+                    dest?.let { TransferJob.Download(request.tv, request.seq, index, entry.name, entry.size, it) }
+                }
+            }
+            jobs.forEach(::startTransfer)
+            when {
+                failed.isNotEmpty() -> toast(getString(R.string.download_failed_create, failed.first()))
+                request.skippedFolders > 0 -> toast(getString(R.string.download_folders_skipped, jobs.size))
+                else -> toast(getString(R.string.download_queued, jobs.size))
+            }
+        }
+    }
+
+    /** Nuovo documento [name] nella cartella [tree] scelta dall'utente, o null se il provider rifiuta. */
+    private fun createInTree(tree: Uri, name: String): Uri? = try {
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        DocumentsContract.createDocument(contentResolver, parent, mimeFor(name), name)
+    } catch (e: Exception) {
+        // FileNotFoundException, SecurityException o IllegalArgumentException a seconda del provider.
+        Log.w(TAG, "Documento $name non creato in $tree", e)
+        null
+    }
+
+    private fun mimeFor(name: String): String {
+        val extension = FileNames.split(name).second.removePrefix(".").lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+    }
+
     private fun chooseDownload(seq: Int, index: Int, entry: Entry) {
         val tv = viewModel.client.connectedTv() ?: return toast(getString(R.string.transfer_no_tv))
         pendingDownload = DownloadRequest(tv, seq, index, entry.name, entry.size)
-        val extension = FileNames.split(entry.name).second.removePrefix(".").lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val mime = mimeFor(entry.name)
         try {
             createDownload.launch(entry.name to mime)
         } catch (e: android.content.ActivityNotFoundException) {
@@ -1219,8 +1474,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        const val TAG = "MainActivity"
         const val ECHO_WINDOW_MS = 1_500L
         const val KEY_SHOWING_PLAYER = "showing_player"
+        const val STATE_TAB = "tab"
+        const val UI_PREFS = "ui"
+        const val PREF_LAST_TAB = "last_tab"
+
+        /** Attesa del companion all'avvio prima di decidere se tornare al file manager. */
+        const val STARTUP_COMPANION_WAIT_MS = 1_500L
         const val VOLUME_SEND_INTERVAL_MS = 150L
         const val VOLUME_HOLD_MS = 1_200L
         const val VOLUME_KEY_REPEAT_MS = 180L

@@ -59,8 +59,8 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Due schermate nello stesso spazio: file manager (specchio della TV) e telecomando del
-         player. Si passa dall'una all'altra senza toccare la riproduzione sulla TV. -->
+    <!-- Tre schermate nello stesso spazio: telecomando generale, file manager (specchio della TV)
+         e telecomando del player. Si passa dall'una all'altra senza toccare la riproduzione. -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -448,6 +448,72 @@
                 android:src="@drawable/ic_close" />
         </LinearLayout>
 
+        <!-- Selezione multipla (tocco lungo su una voce): numero di voci spuntate e azioni. -->
+        <LinearLayout
+            android:id="@+id/sel_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/surface_high"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <ImageButton
+                android:id="@+id/sel_close"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/sel_close"
+                android:src="@drawable/ic_close" />
+
+            <TextView
+                android:id="@+id/sel_count"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                tools:text="3 selezionati" />
+
+            <ImageButton
+                android:id="@+id/sel_all"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_select_all"
+                android:src="@drawable/ic_select_all" />
+
+            <ImageButton
+                android:id="@+id/sel_copy"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_copy"
+                android:src="@drawable/ic_copy" />
+
+            <ImageButton
+                android:id="@+id/sel_cut"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_cut"
+                android:src="@drawable/ic_cut" />
+
+            <ImageButton
+                android:id="@+id/sel_rename"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_rename"
+                android:src="@drawable/ic_edit" />
+
+            <ImageButton
+                android:id="@+id/sel_download"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_download"
+                android:src="@drawable/ic_download" />
+
+            <ImageButton
+                android:id="@+id/sel_delete"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_delete"
+                android:src="@drawable/ic_delete" />
+        </LinearLayout>
+
         <!-- Pad direzionale a scomparsa: comanda la TV come il suo telecomando. -->
         <include
             android:id="@+id/pad"
@@ -502,5 +568,34 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
+
+        <include
+            android:id="@+id/remote_screen"
+            layout="@layout/screen_remote"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
     </FrameLayout>
+
+    <!-- Navigazione principale: telecomando generale / file manager (il player si apre dal file
+         manager o dalla mini-barra, come prima). -->
+    <LinearLayout
+        android:id="@+id/nav_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/surface_high"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/nav_remote"
+            style="@style/Widget.IcaroManager.BarButton"
+            android:drawableTop="@drawable/ic_remote"
+            android:text="@string/nav_remote" />
+
+        <Button
+            android:id="@+id/nav_files"
+            style="@style/Widget.IcaroManager.BarButton"
+            android:drawableTop="@drawable/ic_folder"
+            android:text="@string/nav_files" />
+    </LinearLayout>
 </LinearLayout>

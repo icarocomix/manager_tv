@@ -1,6 +1,7 @@
 package com.icarocomix.icaromanagertv.common
 
 import com.icarocomix.icaromanagertv.common.files.FileNames
+import com.icarocomix.icaromanagertv.common.protocol.AppVersions
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.common.protocol.FileOpKind
 import com.icarocomix.icaromanagertv.common.protocol.ProtocolCodec
@@ -8,6 +9,7 @@ import com.icarocomix.icaromanagertv.common.protocol.RemoteState
 import com.icarocomix.icaromanagertv.common.protocol.ServerMessage
 import com.icarocomix.icaromanagertv.common.protocol.TvStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -99,5 +101,40 @@ class FileOpsProtocolTest {
         assertEquals("Serie (1)", FileNames.unique("Serie", listOf("Serie")))
         assertEquals(".config (1)", FileNames.unique(".config", listOf(".config")))
         assertEquals("archivio (1).tar.gz", FileNames.unique("archivio.tar.gz", listOf("archivio.tar.gz")))
+    }
+
+    @Test
+    fun multiItemFileOpsRoundTripAndStayCompatible() {
+        val copy = ClientMessage.FileOp(FileOpKind.COPY, seq = 4, index = 2, indices = listOf(2, 5, 9))
+        val decoded = ProtocolCodec.decodeClient(ProtocolCodec.encode(copy)) as ClientMessage.FileOp
+        assertEquals(copy, decoded)
+        assertEquals(listOf(2, 5, 9), decoded.targets)
+
+        // Telefono precedente: solo "index", nessun elenco → una sola voce.
+        val single = ProtocolCodec.decodeClient("""{"t":"fop","op":"delete","seq":4,"index":7}""") as ClientMessage.FileOp
+        assertEquals(listOf(7), single.targets)
+
+        // Indici negativi e ripetuti scartati; l'elenco basta anche senza "index".
+        val messy = ProtocolCodec.decodeClient("""{"t":"fop","op":"cut","seq":1,"indices":[3,-1,3,8]}""") as ClientMessage.FileOp
+        assertEquals(listOf(3, 8), messy.targets)
+        assertEquals(3, messy.index)
+
+        // Rinomina: una voce sola, l'elenco viene ignorato.
+        val rename = ProtocolCodec.decodeClient("""{"t":"fop","op":"rename","seq":1,"index":2,"name":"a","indices":[2,3]}""") as ClientMessage.FileOp
+        assertEquals(listOf(2), rename.targets)
+
+        // Elenco vuoto e nessun indice: operazione incompleta.
+        assertNull(ProtocolCodec.decodeClient("""{"t":"fop","op":"copy","seq":1,"indices":[]}"""))
+    }
+
+    @Test
+    fun versionComparison() {
+        assertTrue(AppVersions.atLeast("1.12.0", AppVersions.MULTI_FILE_OPS))
+        assertTrue(AppVersions.atLeast("1.12.3-debug", "1.12.0"))
+        assertTrue(AppVersions.atLeast("2.0", "1.12.0"))
+        assertFalse(AppVersions.atLeast("1.11.9", "1.12.0"))
+        assertFalse(AppVersions.atLeast("1.9.1", "1.12.0"))
+        assertFalse(AppVersions.atLeast(null, "1.12.0"))
+        assertFalse(AppVersions.atLeast("sconosciuta", "1.12.0"))
     }
 }

@@ -16,7 +16,9 @@ import com.icarocomix.icaromanagertv.common.protocol.TvStatus
 import com.icarocomix.icaromanagertv.common.protocol.TvView
 import com.icarocomix.icaromanagertv.common.protocol.UiCommand
 import com.icarocomix.icaromanagertv.common.search.SearchText
+import com.icarocomix.icaromanagertv.common.ui.EntryAdapter
 import com.icarocomix.icaromanagertv.tv.R
+import com.icarocomix.icaromanagertv.tv.install.ApkInstaller
 import com.icarocomix.icaromanagertv.tv.playback.PlaybackController
 import com.icarocomix.icaromanagertv.tv.playback.ProgressChange
 import com.icarocomix.icaromanagertv.tv.playback.ProgressStore
@@ -245,6 +247,10 @@ class BrowserController(
     @Volatile
     var uiLauncher: (() -> Unit)? = null
 
+    /** Installazione degli APK aperti dall'elenco (impostato da TvApp, v1.12). */
+    @Volatile
+    var apkInstaller: ApkInstaller? = null
+
     /** Comando di un pannello del player arrivato con l'interfaccia chiusa, e quando è arrivato. */
     private val pendingUi = AtomicReference<Pair<UiCommand, Long>?>(null)
 
@@ -438,11 +444,18 @@ class BrowserController(
     private fun handleFileOp(s: Session, m: ClientMessage.FileOp) {
         when (m.op) {
             FileOpKind.COPY, FileOpKind.CUT -> {
-                val node = s.nodeAt(m.seq, m.index) ?: return
-                if (node.kind == EntryKind.VOLUME) return toast(context.getString(R.string.fop_err_volume))
+                val targets = s.targetNodes(m) ?: return
+                if (targets.any { it.second.kind == EntryKind.VOLUME }) return toast(context.getString(R.string.fop_err_volume))
                 val move = m.op == FileOpKind.CUT
-                setClipboard(listOf(ClipItem(node, s.parentOf(m.index))), move)
-                toast(context.getString(if (move) R.string.fop_cut else R.string.fop_copied, node.name))
+                // Ogni voce porta la propria cartella: nei risultati della ricerca ricorsiva le
+                // voci selezionate possono stare in cartelle diverse (serve allo spostamento).
+                setClipboard(targets.map { (index, node) -> ClipItem(node, s.parentOf(index)) }, move)
+                val toastText = if (targets.size == 1) {
+                    context.getString(if (move) R.string.fop_cut else R.string.fop_copied, targets.first().second.name)
+                } else {
+                    context.getString(if (move) R.string.fop_cut_many else R.string.fop_copied_many, targets.size)
+                }
+                toast(toastText)
             }
             FileOpKind.CLEAR -> {
                 setClipboard(emptyList(), move = false)
@@ -464,13 +477,34 @@ class BrowserController(
                 }
             }
             FileOpKind.DELETE -> {
-                val node = s.nodeAt(m.seq, m.index) ?: return
-                if (node.kind == EntryKind.VOLUME) return toast(context.getString(R.string.fop_err_volume))
-                // Dopo l'eliminazione seleziono la voce successiva (o la precedente se era l'ultima).
-                val neighbour = s.neighbourName(m.index)
-                runOperation(s, context.getString(R.string.fop_working_delete, node.name), cancelable = true) { _ ->
-                    files.delete(node) {}
-                    neighbour to context.getString(R.string.fop_done_delete, node.name)
+                val targets = s.targetNodes(m) ?: return
+                if (targets.any { it.second.kind == EntryKind.VOLUME }) return toast(context.getString(R.string.fop_err_volume))
+                val nodes = targets.map { it.second }
+                // Dopo l'eliminazione seleziono la voce successiva all'ultima eliminata (o la
+                // precedente), purché non sia anch'essa tra quelle eliminate.
+                val deletedNames = nodes.mapTo(HashSet()) { it.name }
+                val neighbour = s.neighbourName(targets.last().first)?.takeIf { it !in deletedNames }
+                val first = nodes.first().name
+                val startText = if (nodes.size == 1) {
+                    context.getString(R.string.fop_working_delete, first)
+                } else {
+                    context.getString(R.string.fop_working_delete_many, first, 1, nodes.size)
+                }
+                runOperation(s, startText, cancelable = true) { onProgress ->
+                    // Una voce alla volta, con l'avanzamento per numero di voci: l'annullamento
+                    // ferma prima della successiva (quelle già eliminate restano eliminate).
+                    nodes.forEachIndexed { i, node ->
+                        if (nodes.size > 1) {
+                            onProgress(context.getString(R.string.fop_working_delete_many, node.name, i + 1, nodes.size), i * 1000 / nodes.size)
+                        }
+                        files.delete(node) {}
+                    }
+                    val done = if (nodes.size == 1) {
+                        context.getString(R.string.fop_done_delete, first)
+                    } else {
+                        context.getString(R.string.fop_done_delete_many, nodes.size)
+                    }
+                    neighbour to done
                 }
             }
             FileOpKind.RENAME -> {
@@ -571,6 +605,26 @@ class BrowserController(
         _toasts.tryEmit(text)
     }
 
+    /**
+     * Installa l'APK [node]: copia nella sessione dell'installer con l'avanzamento delle
+     * operazioni (visibile su TV e telefono, annullabile), poi il sistema chiede la conferma
+     * sulla TV e l'esito arriva da [com.icarocomix.icaromanagertv.tv.install.InstallResultReceiver].
+     * Senza il permesso «Installa app sconosciute» apro l'impostazione sulla TV e lo spiego.
+     */
+    private fun installApk(s: Session, node: Node) {
+        val installer = apkInstaller ?: return
+        if (!installer.canInstall()) {
+            toast(context.getString(R.string.apk_needs_permission))
+            installer.requestPermission()
+            return
+        }
+        val text = context.getString(R.string.apk_working, node.name)
+        runOperation(s, text, cancelable = true) { onProgress ->
+            installer.install(node) { permille -> onProgress(text, permille) }
+            null to context.getString(R.string.apk_submitted, node.name)
+        }
+    }
+
     // ------------------------------------------------------------------ sessione
 
     /**
@@ -627,6 +681,19 @@ class BrowserController(
         fun parentOf(index: Int): Node? =
             if (isShowingResults()) hits.getOrNull(index)?.ancestors?.lastOrNull() else stack.lastOrNull()
 
+        /**
+         * Voci dell'operazione [m] con il loro indice, nell'ordine dell'elenco; null (ignorata)
+         * se l'elenco del client è superato o un indice non esiste più: meglio non agire che
+         * agire su un sottoinsieme diverso da quello scelto.
+         */
+        fun targetNodes(m: ClientMessage.FileOp): List<Pair<Int, Node>>? {
+            val indices = m.targets.sorted()
+            if (indices.isEmpty()) return null
+            val out = ArrayList<Pair<Int, Node>>(indices.size)
+            for (index in indices) out += index to (nodeAt(m.seq, index) ?: return null)
+            return out
+        }
+
         /** Nome della voce visibile dopo [index] (o prima, se è l'ultima): da selezionare dopo un'eliminazione. */
         fun neighbourName(index: Int): String? {
             val visible = visibleIndices()
@@ -662,6 +729,11 @@ class BrowserController(
                 return
             }
             select(index)
+            // Pacchetto di installazione: lo installa la TV (dal telefono o dal telecomando).
+            if (node.kind == EntryKind.OTHER && EntryAdapter.isApk(node.name)) {
+                installApk(this, node)
+                return
+            }
             if (MediaTypes.isInternallyPlayable(node.kind, node.name)) {
                 playInternally(index, node)
                 return

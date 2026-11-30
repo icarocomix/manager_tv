@@ -40,4 +40,34 @@
         <item name="android:layout_margin">2dp</item>
         <item name="android:padding">12dp</item>
     </style>
+
+    <!-- Avvio rapido di un'app sulla TV: riquadro arrotondato con icona sopra e nome sotto, tre per
+         riga (l'icona la imposta il codice). Niente stile Button: evita ombre e altezza minima. -->
+    <style name="Widget.IcaroManager.AppTile" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_margin">4dp</item>
+        <item name="android:background">@drawable/bg_app_tile</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:paddingHorizontal">4dp</item>
+        <item name="android:drawablePadding">8dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- Azione della barra di selezione multipla: icona a tocco ampio, senza fondo. -->
+    <style name="Widget.IcaroManager.SelectionButton" parent="">
+        <item name="android:layout_width">44dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:scaleType">center</item>
+    </style>
 </resources>

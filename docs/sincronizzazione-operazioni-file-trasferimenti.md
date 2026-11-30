@@ -108,6 +108,56 @@ Tutti i messaggi nuovi sono aggiuntivi: `Protocol.VERSION` resta 1, versione MIN
 versionCode 12). Un telefono v1.9 con una TV precedente non riceve `status` e nasconde interruttore,
 operazioni e trasferimenti; una TV v1.9 con un telefono precedente funziona come prima.
 
+### Selezione multipla dal telefono (v1.12)
+
+- **Interazione**: il tocco lungo non apre più un menu per la singola voce ma avvia la selezione
+  multipla (la voce viene anche evidenziata sulla TV); in selezione il tocco aggiunge o toglie
+  voci, «Indietro» chiude la selezione. Una barra mostra il numero di voci e le azioni: Seleziona
+  tutto (voci visibili, filtro di ricerca compreso), Copia, Taglia, Rinomina (solo con una voce),
+  Scarica, Elimina. Gli archivi (volumi) non sono selezionabili.
+- **Ambito**: la selezione vale per un solo elenco: se la TV pubblica un elenco diverso (altra
+  cartella, ricerca, rilettura dopo un'operazione) si azzera, perché gli indici non indicherebbero
+  più le stesse voci. È solo locale al telefono.
+- **Protocollo**: il comando `fop` accetta un elenco `indices` per copia, taglio ed eliminazione
+  (al massimo 2000 voci, indici negativi o ripetuti scartati); `index` resta valorizzato con la
+  prima voce. La TV agisce solo se tutte le voci appartengono all'elenco attuale: meglio non agire
+  che agire su un sottoinsieme diverso da quello scelto. `Protocol.VERSION` invariato.
+- **Compatibilità**: il telefono invia operazioni multiple solo a una TV che annuncia la versione
+  1.12 o successiva (confronto di versione nel saluto); con una TV precedente avvisa di
+  aggiornarla, invece di lasciare che agisca sulla sola prima voce.
+- **Appunti**: erano già una lista sulla TV; con più voci TV e telefono mostrano il numero di
+  elementi. Ogni voce conserva la propria cartella d'origine (nei risultati della ricerca
+  ricorsiva le voci possono stare in cartelle diverse).
+- **Eliminazione multipla**: una voce alla volta, avanzamento per numero di voci, annullabile tra
+  una voce e l'altra; conferma unica sul telefono.
+- **Scaricamento multiplo**: una sola scelta della cartella di destinazione (selettore di cartelle
+  di sistema, permesso persistente), poi un documento e un lavoro per file nella coda dei
+  trasferimenti esistente; le cartelle selezionate vengono saltate. La TV risolve ogni file
+  dall'elenco della selezione (elenchi recenti conservati), quindi si può navigare nel frattempo.
+- Alternativa scartata: menu del tocco lungo con voce «Seleziona» (un passaggio in più per il caso
+  più comune).
+
+### Installazione di APK sulla TV (v1.12)
+
+- Aprire un file `.apk` (dal telefono o dal telecomando) lo installa sulla TV invece di passarlo a
+  un player. Installer di sistema con **sessione** (`PackageInstaller`): il file viene copiato
+  nella sessione come flusso (vale per percorsi POSIX e alberi SAF senza esporre URI), con
+  l'avanzamento delle operazioni su TV e telefono e annullamento (sessione abbandonata, nulla
+  resta sulla TV).
+- Android chiede sempre la **conferma a schermo**: quando la sessione è pronta il sistema
+  restituisce l'Intent della conferma, che la TV porta in primo piano anche con Manager TV in
+  background (stessa finestra overlay usata per aprire l'interfaccia). Si conferma con il
+  telecomando o con il pad del telefono: con il telefono abbinato al servizio di sistema il pad
+  raggiunge anche la finestra dell'installer.
+- L'**esito** (installata, annullata, errore con causa in parole semplici: firma diversa,
+  incompatibile, file non valido, spazio, bloccata) arriva da un ricevitore non esportato e viene
+  annunciato su TV e telefono.
+- **Permesso** «Installa app sconosciute» per Manager TV: se manca la TV apre la relativa
+  impostazione e lo spiega; `installa-tv.sh` lo concede via ADB.
+- Alternativa scartata: `ACTION_VIEW` con il tipo dei pacchetti Android (nessun esito
+  osservabile, URI da esporre al gestore dei pacchetti, comportamento diverso tra firmware).
+- Le righe degli APK hanno un'icona dedicata su TV e telefono.
+
 ## Piano
 
 1. Modulo comune: messaggi `status`, `sync`, `scroll`, `fop`, campo di scroll nello stato,
@@ -189,3 +239,13 @@ File toccati:
 - `app-mobile/src/main/res/values/strings.xml`
 - `app-mobile/src/main/res/drawable/ic_upload.xml`, `ic_download.xml`, `ic_paste.xml` (nuovi)
 - `version.properties`, `README.md`, `TODO.md`
+
+## Punti aperti
+
+- Verifica su hardware reale della selezione multipla (copia/taglio/eliminazione di molte voci,
+  scaricamento in una cartella di Drive o della memoria del telefono) e dell'installazione di APK
+  (conferma portata in primo piano con l'app in background, aggiornamento di un'app esistente).
+- Pacchetti divisi (`.apks`, `.xapk`, bundle) non gestiti: richiederebbero di scompattare e
+  scrivere più parti nella stessa sessione.
+- Selezione multipla dal telecomando della TV non prevista (solo telefono).
+- La documentazione di `docs/` è ancora per singolo lavoro: da accorpare per categoria.

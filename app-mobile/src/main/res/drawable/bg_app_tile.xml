@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Riquadro di un'app nella scheda Telecomando: rettangolo arrotondato (non ovale), stesso fondo e
+     bordo dei tasti del pad, con l'effetto al tocco nei colori del tema. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/accent_dim">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <solid android:color="@color/surface_high" />
+            <stroke android:width="1dp" android:color="@color/divider" />
+        </shape>
+    </item>
+</ripple>

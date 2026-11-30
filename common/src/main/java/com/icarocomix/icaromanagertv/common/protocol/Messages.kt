@@ -181,8 +181,21 @@ sealed class ClientMessage {
     /**
      * Operazione sui file. [seq]/[index] identificano la voce per le operazioni che la
      * richiedono ([FileOpKind.needsEntry]); [name] è il nuovo nome per rinomina e nuova cartella.
+     *
+     * [indices] (v1.12): più voci dello stesso elenco per copia, taglio ed eliminazione. [index]
+     * resta valorizzato con la prima voce, così una TV precedente agisce almeno su quella (il
+     * telefono però avvisa e non invia operazioni multiple a una TV che non le gestisce).
      */
-    data class FileOp(val op: FileOpKind, val seq: Int = -1, val index: Int = -1, val name: String? = null) : ClientMessage()
+    data class FileOp(
+        val op: FileOpKind,
+        val seq: Int = -1,
+        val index: Int = -1,
+        val name: String? = null,
+        val indices: List<Int> = emptyList(),
+    ) : ClientMessage() {
+        /** Voci su cui agire: [indices] se presenti, altrimenti la sola [index]. */
+        val targets: List<Int> get() = indices.ifEmpty { if (index >= 0) listOf(index) else emptyList() }
+    }
 }
 
 /**

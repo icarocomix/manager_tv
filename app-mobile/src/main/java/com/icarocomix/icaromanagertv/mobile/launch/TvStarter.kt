@@ -1,8 +1,6 @@
 package com.icarocomix.icaromanagertv.mobile.launch
 
 import android.app.Application
-import android.content.Context
-import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.icarocomix.icaromanagertv.common.atv.AtvRemoteProtocol
@@ -13,6 +11,8 @@ import com.icarocomix.icaromanagertv.common.protocol.UiCommand
 import com.icarocomix.icaromanagertv.mobile.R
 import com.icarocomix.icaromanagertv.mobile.client.Connection
 import com.icarocomix.icaromanagertv.mobile.client.RemoteClient
+import com.icarocomix.icaromanagertv.mobile.remote.SendOutcome
+import com.icarocomix.icaromanagertv.mobile.remote.SystemRemoteSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,13 +63,14 @@ class TvStarter(
     private val app: Application,
     private val client: RemoteClient,
     private val scope: CoroutineScope,
+    private val store: PairingStore,
+    private val identity: AtvIdentity,
+    private val systemSession: SystemRemoteSession,
 ) {
 
     private val _state = MutableStateFlow<StartState>(StartState.Idle)
     val state: StateFlow<StartState> = _state.asStateFlow()
 
-    private val store = PairingStore(app)
-    private val identity by lazy { AtvIdentity() }
     private val launcher by lazy { AtvLauncher(identity) }
     private val finder = AtvServiceFinder(app)
 
@@ -77,7 +78,7 @@ class TvStarter(
     @Volatile private var pairing: AtvPairing? = null
     private var pairingTarget: PairTarget? = null
 
-    val isPaired: Boolean get() = store.pairing() != null
+    val isPaired: Boolean get() = store.current() != null
 
     /** Voce «Apri l'app sulla TV». */
     fun openOnTv() {
@@ -100,7 +101,7 @@ class TvStarter(
      */
     private suspend fun openWhenReachable() {
         val known = client.lastKnownTv()
-        val saved = store.pairing()
+        val saved = store.current()
         if (known == null && saved == null) {
             _state.value = StartState.Finished(app.getString(R.string.launch_never_seen), success = false)
             return
@@ -222,6 +223,9 @@ class TvStarter(
                 ?: withContext(Dispatchers.IO) { finder.find().firstOrNull { it.host == target.host }?.name }
             val saved = Pairing(target.host, serviceName, fingerprint, target.name)
             store.save(saved)
+            // Un nuovo abbinamento con dati identici non cambia lo stato salvato: sveglio
+            // comunque la sessione del telecomando, che può essere in attesa di un abbinamento.
+            systemSession.reconnectNow()
             Log.i(TAG, "Accoppiamento con ${target.host} (${serviceName ?: "nome mDNS ignoto"}) completato")
             if (client.connection.value is Connection.Connected) {
                 _state.value = StartState.Finished(app.getString(R.string.pair_done), success = true)
@@ -261,10 +265,14 @@ class TvStarter(
     private suspend fun launchViaSystem(saved: Pairing) {
         _state.value = StartState.Working(app.getString(R.string.launch_searching, saved.tvName))
         val deadline = SystemClock.elapsedRealtime() + LAUNCH_RETRY_WINDOW_MS
-        var hosts = withContext(Dispatchers.IO) { candidateHosts(saved) }
+        // Telecomando generale già collegato alla TV: riuso la sua sessione invece di aprire un
+        // nuovo canale TLS (più rapido e senza una seconda presentazione alla TV).
+        var sentTo: String? = systemSession.readyHost()?.takeIf {
+            systemSession.openLink(Protocol.TV_APP_LINK) == SendOutcome.SENT
+        }
+        var hosts = if (sentTo == null) withContext(Dispatchers.IO) { candidateHosts(saved) } else emptyList()
         var attempt = 0
         var lastError: AtvException? = null
-        var sentTo: String? = null
         while (sentTo == null && SystemClock.elapsedRealtime() < deadline) {
             for (host in hosts) {
                 try {
@@ -346,10 +354,7 @@ class TvStarter(
         else -> app.getString(if (pairing) R.string.pair_failed else R.string.launch_failed, e.message.orEmpty())
     }
 
-    private fun deviceInfo(): AtvLauncher.DeviceInfo {
-        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "1.0"
-        return AtvLauncher.DeviceInfo(Build.MODEL ?: "Android", Build.MANUFACTURER ?: "Android", version)
-    }
+    private fun deviceInfo(): AtvLauncher.DeviceInfo = atvDeviceInfo(app)
 
     private companion object {
         const val TAG = "TvStarter"
@@ -367,37 +372,5 @@ class TvStarter(
 
         /** Ogni quanto sollecito ricerca e collegamento mentre attendo. */
         const val RECONNECT_POKE_MS = 3_000L
-    }
-}
-
-/** Accoppiamento salvato: indirizzo, nome mDNS e impronta del certificato della TV. */
-data class Pairing(val host: String, val serviceName: String?, val fingerprint: String, val tvName: String)
-
-/** Persistenza dell'accoppiamento (nessun segreto: la chiave privata resta nell'AndroidKeyStore). */
-private class PairingStore(context: Context) {
-
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    fun pairing(): Pairing? {
-        val host = prefs.getString(KEY_HOST, null) ?: return null
-        val fingerprint = prefs.getString(KEY_FINGERPRINT, null) ?: return null
-        return Pairing(host, prefs.getString(KEY_SERVICE, null), fingerprint, prefs.getString(KEY_NAME, null) ?: host)
-    }
-
-    fun save(pairing: Pairing) {
-        prefs.edit()
-            .putString(KEY_HOST, pairing.host)
-            .putString(KEY_SERVICE, pairing.serviceName)
-            .putString(KEY_FINGERPRINT, pairing.fingerprint)
-            .putString(KEY_NAME, pairing.tvName)
-            .apply()
-    }
-
-    private companion object {
-        const val PREFS = "atv_pairing"
-        const val KEY_HOST = "host"
-        const val KEY_SERVICE = "service"
-        const val KEY_FINGERPRINT = "fingerprint"
-        const val KEY_NAME = "name"
     }
 }

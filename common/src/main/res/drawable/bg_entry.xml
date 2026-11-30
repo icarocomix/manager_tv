@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sfondo delle righe dell'elenco. Ordine degli stati: focus (D-pad TV) > premuta > selezionata
-     (evidenza sincronizzata tra TV e telefono, impostata con isActivated) > normale. -->
+<!-- Sfondo delle righe dell'elenco. Ordine degli stati: focus (D-pad TV) > premuta > spuntata
+     (selezione multipla del telefono, isSelected) > selezionata (evidenza sincronizzata tra TV e
+     telefono, isActivated) > normale. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
@@ -13,6 +14,15 @@
         <shape android:shape="rectangle">
             <corners android:radius="10dp" />
             <solid android:color="@color/focus_fill" />
+        </shape>
+    </item>
+    <!-- Spuntata nella selezione multipla del telefono (isSelected): bordo pieno, più evidente
+         della semplice evidenza sincronizzata. -->
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="@color/selected_bg" />
+            <stroke android:width="2dp" android:color="@color/accent" />
         </shape>
     </item>
     <item android:state_activated="true">

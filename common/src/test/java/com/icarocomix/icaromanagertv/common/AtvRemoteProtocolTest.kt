@@ -1,6 +1,8 @@
 package com.icarocomix.icaromanagertv.common
 
+import com.icarocomix.icaromanagertv.common.atv.AtvKeys
 import com.icarocomix.icaromanagertv.common.atv.AtvRemoteProtocol
+import com.icarocomix.icaromanagertv.common.atv.AtvRemoteProtocol.KeyDirection
 import com.icarocomix.icaromanagertv.common.atv.AtvRemoteProtocol.PairingStep
 import com.icarocomix.icaromanagertv.common.atv.AtvRemoteProtocol.RemoteInbound
 import com.icarocomix.icaromanagertv.common.atv.ProtoFraming
@@ -126,6 +128,41 @@ class AtvRemoteProtocolTest {
         // Primo byte diverso: codice letto male, nessun segreto da inviare.
         val wrong = "%02X".format((digest[0] + 1) and 0xFF) + tail
         assertNull(AtvRemoteProtocol.pairingSecret(clientModulus, exponent, serverModulus, exponent, wrong))
+    }
+
+    @Test
+    fun longPressCarriesStartAndEndDirections() {
+        val start = ProtoMessage.parse(AtvRemoteProtocol.remoteKey(AtvKeys.DPAD_RIGHT, KeyDirection.START_LONG)).message(10)
+        assertEquals(22L, start?.long(1))
+        assertEquals(1L, start?.long(2))
+        val end = ProtoMessage.parse(AtvRemoteProtocol.remoteKey(AtvKeys.DPAD_RIGHT, KeyDirection.END_LONG)).message(10)
+        assertEquals(2L, end?.long(2))
+    }
+
+    @Test
+    fun volumeStateIsParsed() {
+        // RemoteSetVolumeLevel (campo 50): modello del player in 3, massimo in 6, livello in 7, muto in 8.
+        val volume = ProtoWriter().message(50) {
+            int(1, 1).int(2, 2).string(3, "tv").int(6, 100).int(7, 35).int(8, 1)
+        }.toByteArray()
+        assertEquals(RemoteInbound.Volume(35, 100, true), AtvRemoteProtocol.parseRemote(volume))
+
+        // Livello oltre il massimo: limitato. Massimo assente: volume non gestito.
+        val over = ProtoWriter().message(50) { int(6, 15).int(7, 40) }.toByteArray()
+        assertEquals(RemoteInbound.Volume(15, 15, false), AtvRemoteProtocol.parseRemote(over))
+        assertEquals(RemoteInbound.Other, AtvRemoteProtocol.parseRemote(ProtoWriter().message(50) { int(7, 3) }.toByteArray()))
+    }
+
+    @Test
+    fun currentAppIsParsedFromImeMessage() {
+        // RemoteImeKeyInject (campo 20) → app_info (1) → app_package (12).
+        val ime = ProtoWriter().message(20) {
+            message(1) { int(1, 7).string(10, "Netflix").string(12, "com.netflix.ninja") }
+            message(2) { int(1, 0) }
+        }.toByteArray()
+        assertEquals(RemoteInbound.CurrentApp("com.netflix.ninja"), AtvRemoteProtocol.parseRemote(ime))
+        val noApp = ProtoWriter().message(20) { message(2) { int(1, 0) } }.toByteArray()
+        assertEquals(RemoteInbound.Other, AtvRemoteProtocol.parseRemote(noApp))
     }
 
     @Test

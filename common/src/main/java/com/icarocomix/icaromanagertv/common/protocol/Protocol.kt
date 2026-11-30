@@ -242,6 +242,9 @@ enum class FileOpKind(val wire: String) {
     /** Operazione riferita a una voce dell'elenco (richiede sequenza e indice). */
     val needsEntry: Boolean get() = this == COPY || this == CUT || this == DELETE || this == RENAME
 
+    /** Operazione che accetta più voci insieme (v1.12). */
+    val allowsMany: Boolean get() = this == COPY || this == CUT || this == DELETE
+
     /** Operazione che richiede un nome. */
     val needsName: Boolean get() = this == RENAME || this == MKDIR
 

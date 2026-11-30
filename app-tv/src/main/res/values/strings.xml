@@ -114,16 +114,20 @@
     <string name="fop_err_name_chars">Il nome non può contenere / \\ : * ? \" &lt; &gt; |</string>
     <string name="fop_err_name_long">Il nome è troppo lungo</string>
     <string name="fop_copied">«%1$s» copiato negli appunti</string>
+    <string name="fop_copied_many">%1$d elementi copiati negli appunti</string>
     <string name="fop_cut">«%1$s» pronto per lo spostamento: apri la destinazione e incolla</string>
+    <string name="fop_cut_many">%1$d elementi pronti per lo spostamento: apri la destinazione e incolla</string>
     <string name="fop_clip_cleared">Appunti svuotati</string>
     <string name="fop_working_copy">Copia di «%1$s»</string>
     <string name="fop_working_move">Spostamento di «%1$s»</string>
     <string name="fop_working_delete">Eliminazione di «%1$s»</string>
+    <string name="fop_working_delete_many">Eliminazione di «%1$s» (%2$d di %3$d)</string>
     <string name="fop_working_rename">Rinomina di «%1$s»</string>
     <string name="fop_working_mkdir">Creazione della cartella «%1$s»</string>
     <string name="fop_working_upload">Ricezione dal telefono: «%1$s»</string>
     <string name="fop_done_paste">Incollato in «%1$s»</string>
     <string name="fop_done_delete">«%1$s» eliminato</string>
+    <string name="fop_done_delete_many">%1$d elementi eliminati</string>
     <string name="fop_done_rename">Rinominato in «%1$s»</string>
     <string name="fop_done_mkdir">Cartella «%1$s» creata</string>
     <string name="fop_done_upload">«%1$s» ricevuto dal telefono</string>
@@ -141,6 +145,7 @@
     <string name="action_copy">Copia</string>
     <string name="action_cut">Taglia (sposta)</string>
     <string name="action_paste">Incolla qui «%1$s»</string>
+    <string name="action_paste_many">Incolla qui %1$d elementi</string>
     <string name="action_rename">Rinomina</string>
     <string name="action_delete">Elimina</string>
     <string name="action_mkdir">Nuova cartella</string>
@@ -156,8 +161,27 @@
     <string name="cancel">Annulla</string>
     <string name="clip_status_copy">Appunti: «%1$s» (copia) · Menu → Incolla qui</string>
     <string name="clip_status_move">Appunti: «%1$s» (sposta) · Menu → Incolla qui</string>
+    <string name="clip_status_copy_many">Appunti: %1$d elementi (copia) · Menu → Incolla qui</string>
+    <string name="clip_status_move_many">Appunti: %1$d elementi (sposta) · Menu → Incolla qui</string>
     <string name="actions_none">Nessuna operazione disponibile qui</string>
 
     <string name="credits_description_tv">File manager per Android TV: sfoglia i dischi USB collegati al televisore e riproduce video e musica con il player integrato (miniatura mentre sfogli, ripresa dal punto interrotto, riproduzione automatica della cartella) e apre foto e altri formati con le app installate. Si controlla anche dallo smartphone con l\'app Manager TV Remote, che trova la TV da sola nella rete Wi-Fi di casa.</string>
     <string name="credits_libraries_tv">Realizzata con AndroidX, Media3 ExoPlayer e Session (Apache 2.0) e NanoHTTPD (BSD-3-Clause).</string>
+
+    <!-- Installazione di APK (v1.12). -->
+    <string name="apk_working">Preparazione dell\'installazione di «%1$s»</string>
+    <string name="apk_submitted">«%1$s» pronto: conferma l\'installazione sulla TV</string>
+    <string name="apk_confirm_on_tv">Conferma sulla TV l\'installazione di «%1$s» (telecomando o pad del telefono)</string>
+    <string name="apk_installed">«%1$s» installato</string>
+    <string name="apk_aborted">Installazione di «%1$s» annullata</string>
+    <string name="apk_failed">Installazione di «%1$s» non riuscita: %2$s</string>
+    <string name="apk_needs_permission">Per installare APK consenti a Manager TV «Installa app sconosciute» nella schermata aperta sulla TV, poi riprova</string>
+    <string name="apk_unknown_name">pacchetto</string>
+    <string name="apk_err_conflict">è già installata una versione firmata diversamente o più recente</string>
+    <string name="apk_err_incompatible">non è compatibile con questa TV</string>
+    <string name="apk_err_invalid">il file non è un APK valido o è danneggiato</string>
+    <string name="apk_err_storage">spazio insufficiente sulla TV</string>
+    <string name="apk_err_blocked">bloccata dal sistema della TV</string>
+    <string name="apk_err_generic">errore dell\'installer di sistema</string>
+    <string name="ui_start_failed">Il sistema della TV non ha aperto la schermata richiesta: aprila con il telecomando.</string>
 </resources>

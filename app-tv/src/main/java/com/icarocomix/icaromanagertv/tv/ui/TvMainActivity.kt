@@ -872,7 +872,11 @@ class TvMainActivity : AppCompatActivity() {
         }
         clipText.visibility = if (status.hasClip) View.VISIBLE else View.GONE
         if (status.hasClip) {
-            clipText.text = getString(if (status.clipMove) R.string.clip_status_move else R.string.clip_status_copy, status.clipName.orEmpty())
+            clipText.text = if (status.clipCount > 1) {
+                getString(if (status.clipMove) R.string.clip_status_move_many else R.string.clip_status_copy_many, status.clipCount)
+            } else {
+                getString(if (status.clipMove) R.string.clip_status_move else R.string.clip_status_copy, status.clipName.orEmpty())
+            }
         }
     }
 
@@ -899,7 +903,12 @@ class TvMainActivity : AppCompatActivity() {
             add(getString(R.string.action_delete)) { confirmDelete(listing.seq, index, entry) }
         }
         if (insideFolder && status.hasClip && !status.busy) {
-            add(getString(R.string.action_paste, status.clipName.orEmpty())) { controller.submit(ClientMessage.FileOp(FileOpKind.PASTE)) }
+            val pasteLabel = if (status.clipCount > 1) {
+                getString(R.string.action_paste_many, status.clipCount)
+            } else {
+                getString(R.string.action_paste, status.clipName.orEmpty())
+            }
+            add(pasteLabel) { controller.submit(ClientMessage.FileOp(FileOpKind.PASTE)) }
         }
         if (insideFolder) add(getString(R.string.action_mkdir)) { showNameDialog(getString(R.string.mkdir_title), "") { name -> controller.submit(ClientMessage.FileOp(FileOpKind.MKDIR, name = name)) } }
         if (status.hasClip) add(getString(R.string.action_clear_clip)) { controller.submit(ClientMessage.FileOp(FileOpKind.CLEAR)) }

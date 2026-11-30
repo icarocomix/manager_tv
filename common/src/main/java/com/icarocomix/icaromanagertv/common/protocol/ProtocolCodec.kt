@@ -232,6 +232,7 @@ object ProtocolCodec {
             .put("seq", message.seq)
             .put("index", message.index)
             .putOpt("name", message.name)
+            .apply { if (message.indices.isNotEmpty()) put("indices", JSONArray(message.indices)) }
     }.toString()
 
     fun decodeClient(text: String): ClientMessage? = try {
@@ -275,12 +276,29 @@ object ProtocolCodec {
         val seq = o.optInt("seq", -1)
         val index = o.optInt("index", -1)
         val name = if (o.isNull("name")) null else o.optString("name").take(MAX_NAME_LENGTH)
-        if (op.needsEntry && (seq < 0 || index < 0)) return null
+        // Più voci solo dove ha senso (copia, taglio, eliminazione); indici negativi o ripetuti
+        // scartati, quantità limitata: nessun motivo di accettare elenchi arbitrari dalla rete.
+        val indices = if (op.allowsMany) decodeIndices(o.optJSONArray("indices")) else emptyList()
+        if (op.needsEntry && seq < 0) return null
+        if (op.needsEntry && index < 0 && indices.isEmpty()) return null
         if (op.needsName && name.isNullOrBlank()) return null
-        return ClientMessage.FileOp(op, seq, index, name)
+        return ClientMessage.FileOp(op, seq, if (index >= 0) index else indices.firstOrNull() ?: -1, name, indices)
+    }
+
+    private fun decodeIndices(array: JSONArray?): List<Int> {
+        if (array == null) return emptyList()
+        val out = LinkedHashSet<Int>()
+        for (i in 0 until minOf(array.length(), MAX_FILE_OP_ITEMS)) {
+            val value = array.optInt(i, -1)
+            if (value >= 0) out += value
+        }
+        return out.toList()
     }
 
     const val MAX_QUERY_LENGTH = 200
+
+    /** Voci per una singola operazione multipla: ben oltre una selezione fatta a mano. */
+    const val MAX_FILE_OP_ITEMS = 2_000
 
     /** Più lungo di qualunque nome valido (255 byte UTF-8): il taglio vero lo fa la validazione. */
     const val MAX_NAME_LENGTH = 512

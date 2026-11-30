@@ -143,8 +143,18 @@ object AtvRemoteProtocol {
     private const val F_REMOTE_PING_REQUEST = 8
     private const val F_REMOTE_PING_RESPONSE = 9
     private const val F_REMOTE_KEY_INJECT = 10
+    private const val F_REMOTE_IME_KEY_INJECT = 20
     private const val F_REMOTE_START = 40
+    private const val F_REMOTE_SET_VOLUME_LEVEL = 50
     private const val F_REMOTE_APP_LINK = 90
+
+    // Campi annidati usati dal telecomando: RemoteImeKeyInject.app_info.app_package e
+    // RemoteSetVolumeLevel (massimo, livello, muto).
+    private const val F_IME_APP_INFO = 1
+    private const val F_APP_PACKAGE = 12
+    private const val F_VOLUME_MAX = 6
+    private const val F_VOLUME_LEVEL = 7
+    private const val F_VOLUME_MUTED = 8
 
     /**
      * Funzioni dichiarate dal telefono nella configurazione (maschera di bit del protocollo):
@@ -153,11 +163,14 @@ object AtvRemoteProtocol {
      */
     private const val FEATURES = 622L
 
-    /** Direzione "pressione breve" di RemoteKeyInject. */
-    private const val DIRECTION_SHORT = 3L
+    /**
+     * Direzione di RemoteKeyInject: pressione breve oppure inizio/fine di una pressione lunga
+     * (la TV ripete il tasto finché non arriva [END_LONG], come un tasto fisico tenuto premuto).
+     */
+    enum class KeyDirection(val wire: Long) { START_LONG(1), END_LONG(2), SHORT(3) }
 
     /** KEYCODE_WAKEUP: accende lo schermo se la TV è in standby, senza effetto se è già accesa. */
-    const val KEYCODE_WAKEUP = 224
+    const val KEYCODE_WAKEUP = AtvKeys.WAKEUP
 
     sealed class RemoteInbound {
         /** La TV si presenta e chiede la configurazione del telefono. */
@@ -174,7 +187,13 @@ object AtvRemoteProtocol {
         /** La TV ha rifiutato l'ultimo comando. */
         data object Error : RemoteInbound()
 
-        /** Messaggi non rilevanti per l'apertura dell'app (volume, app in primo piano…). */
+        /** Volume di sistema della TV (inviato all'attivazione e a ogni cambio). */
+        data class Volume(val level: Int, val max: Int, val muted: Boolean) : RemoteInbound()
+
+        /** App in primo piano sulla TV (nome del pacchetto), comunicata a ogni cambio. */
+        data class CurrentApp(val packageName: String) : RemoteInbound()
+
+        /** Messaggi non gestiti (tastiera virtuale, voce, dispositivi audio…). */
         data object Other : RemoteInbound()
     }
 
@@ -186,8 +205,24 @@ object AtvRemoteProtocol {
             msg.has(F_REMOTE_PING_REQUEST) -> RemoteInbound.Ping(msg.message(F_REMOTE_PING_REQUEST)?.long(1) ?: 0)
             msg.has(F_REMOTE_START) -> RemoteInbound.Start(msg.message(F_REMOTE_START)?.long(1) == 1L)
             msg.has(F_REMOTE_ERROR) -> RemoteInbound.Error
+            msg.has(F_REMOTE_SET_VOLUME_LEVEL) -> parseVolume(msg.message(F_REMOTE_SET_VOLUME_LEVEL))
+            msg.has(F_REMOTE_IME_KEY_INJECT) -> parseCurrentApp(msg.message(F_REMOTE_IME_KEY_INJECT))
             else -> RemoteInbound.Other
         }
+    }
+
+    private fun parseVolume(volume: ProtoMessage?): RemoteInbound {
+        // Un massimo nullo o assente significa volume non gestito dalla TV (es. uscita fissa):
+        // lo tratto come messaggio non rilevante invece di mostrare uno stato inventato.
+        val max = volume?.long(F_VOLUME_MAX)?.toInt() ?: 0
+        if (max <= 0) return RemoteInbound.Other
+        val level = volume!!.long(F_VOLUME_LEVEL).toInt().coerceIn(0, max)
+        return RemoteInbound.Volume(level, max, volume.long(F_VOLUME_MUTED) != 0L)
+    }
+
+    private fun parseCurrentApp(ime: ProtoMessage?): RemoteInbound {
+        val pkg = ime?.message(F_IME_APP_INFO)?.string(F_APP_PACKAGE)?.takeIf { it.isNotBlank() }
+        return if (pkg != null) RemoteInbound.CurrentApp(pkg) else RemoteInbound.Other
     }
 
     fun remoteConfigure(model: String, vendor: String, appVersion: String): ByteArray =
@@ -208,9 +243,12 @@ object AtvRemoteProtocol {
     fun remotePingResponse(value: Long): ByteArray =
         ProtoWriter().message(F_REMOTE_PING_RESPONSE) { int(1, value) }.toByteArray()
 
-    /** Pressione breve di un tasto del telecomando (codici `KeyEvent` di Android). */
-    fun remoteKeyPress(keyCode: Int): ByteArray =
-        ProtoWriter().message(F_REMOTE_KEY_INJECT) { int(1, keyCode.toLong()).int(2, DIRECTION_SHORT) }.toByteArray()
+    /** Pressione breve di un tasto del telecomando (codici `KeyEvent` di Android, vedi [AtvKeys]). */
+    fun remoteKeyPress(keyCode: Int): ByteArray = remoteKey(keyCode, KeyDirection.SHORT)
+
+    /** Tasto con direzione esplicita: serve per le pressioni lunghe (inizio e fine). */
+    fun remoteKey(keyCode: Int, direction: KeyDirection): ByteArray =
+        ProtoWriter().message(F_REMOTE_KEY_INJECT) { int(1, keyCode.toLong()).int(2, direction.wire) }.toByteArray()
 
     /** Chiede alla TV di aprire [link] (deep link o `market://launch?id=…`). */
     fun remoteAppLink(link: String): ByteArray =
@@ -218,4 +256,35 @@ object AtvRemoteProtocol {
 
     /** Nome di servizio con cui il telefono si presenta alla TV. */
     const val SERVICE_NAME = "com.icarocomix.icaromanagertv.mobile"
+}
+
+/**
+ * Codici dei tasti accettati dal servizio di controllo remoto: coincidono con le costanti
+ * `KeyEvent.KEYCODE_*` di Android. Li ripeto qui come costanti semplici per usarli anche nei
+ * test JVM e per documentare l'insieme effettivamente usato dal telecomando del telefono.
+ */
+object AtvKeys {
+    const val HOME = 3
+    const val BACK = 4
+    const val DPAD_UP = 19
+    const val DPAD_DOWN = 20
+    const val DPAD_LEFT = 21
+    const val DPAD_RIGHT = 22
+    const val DPAD_CENTER = 23
+    const val VOLUME_UP = 24
+    const val VOLUME_DOWN = 25
+    const val POWER = 26
+    const val MENU = 82
+    const val MEDIA_PLAY_PAUSE = 85
+    const val MEDIA_NEXT = 87
+    const val MEDIA_PREVIOUS = 88
+    const val MEDIA_REWIND = 89
+    const val MEDIA_FAST_FORWARD = 90
+    const val VOLUME_MUTE = 164
+    const val CHANNEL_UP = 166
+    const val CHANNEL_DOWN = 167
+    const val SETTINGS = 176
+    const val TV_INPUT = 178
+    const val SLEEP = 223
+    const val WAKEUP = 224
 }

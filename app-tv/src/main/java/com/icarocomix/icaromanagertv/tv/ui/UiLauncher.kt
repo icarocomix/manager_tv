@@ -32,29 +32,48 @@ class UiLauncher(private val context: Context, private val onFailure: (String) -
 
     /** Chiamabile da qualunque thread: il lavoro avviene sul main thread (finestre e activity). */
     fun bringToFront() {
-        main.post { launch() }
+        main.post { launch(verify = true) { startMainActivity() } }
     }
 
-    private fun launch() {
+    /**
+     * Avvia un'activity di un'altra app o di sistema (v1.12: conferma di installazione di un
+     * APK, impostazione «Installa app sconosciute») anche con Manager TV in background, con la
+     * stessa finestra overlay di [bringToFront]. Chiamabile da qualunque thread.
+     */
+    fun startActivity(intent: Intent) {
+        main.post {
+            launch(verify = false) {
+                try {
+                    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: RuntimeException) {
+                    Log.e(TAG, "Avvio di ${intent.action ?: intent.component} non riuscito", e)
+                    onFailure(context.getString(R.string.ui_start_failed))
+                }
+            }
+        }
+    }
+
+    private fun launch(verify: Boolean, start: () -> Unit) {
         if (TvApp.isInForeground) {
-            // Già in primo piano: nessuna restrizione, riporto in cima l'activity principale
-            // (innocuo se lo è già).
-            startMainActivity()
+            // Già in primo piano: nessuna restrizione (per l'activity principale: la riporto in
+            // cima, innocuo se lo è già).
+            start()
             return
         }
         val needsOverlay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         val canOverlay = !needsOverlay || Settings.canDrawOverlays(context)
         val overlay = if (needsOverlay && canOverlay) addOverlayWindow() else null
         if (overlay == null) {
-            startMainActivity()
+            start()
         } else {
             // Attendo che la finestra overlay sia disposta e visibile per il sistema: il
             // controllo sull'avvio da background guarda le finestre già mostrate.
             overlay.postDelayed({
-                startMainActivity()
+                start()
                 main.postDelayed({ removeOverlayWindow(overlay) }, OVERLAY_LINGER_MS)
             }, OVERLAY_SETTLE_MS)
         }
+        if (!verify) return
         main.postDelayed({
             if (!TvApp.isInForeground) {
                 Log.w(TAG, "L'interfaccia non è arrivata in primo piano (sovrapposizione concessa: $canOverlay)")

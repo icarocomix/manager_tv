@@ -2,15 +2,30 @@ package com.icarocomix.icaromanagertv.mobile.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.mobile.R
+import com.icarocomix.icaromanagertv.mobile.client.Connection
 import com.icarocomix.icaromanagertv.mobile.client.RemoteClient
 import com.icarocomix.icaromanagertv.mobile.client.TvLogsUnsupportedException
 import com.icarocomix.icaromanagertv.mobile.diagnostics.CombinedLogExporter
+import com.icarocomix.icaromanagertv.mobile.launch.AtvIdentity
+import com.icarocomix.icaromanagertv.mobile.launch.AtvServiceFinder
+import com.icarocomix.icaromanagertv.mobile.launch.PairingStore
 import com.icarocomix.icaromanagertv.mobile.launch.TvStarter
+import com.icarocomix.icaromanagertv.mobile.remote.CommandResult
+import com.icarocomix.icaromanagertv.mobile.remote.CompanionPort
+import com.icarocomix.icaromanagertv.mobile.remote.RoutingPolicy
+import com.icarocomix.icaromanagertv.mobile.remote.SendOutcome
+import com.icarocomix.icaromanagertv.mobile.remote.SystemAvailability
+import com.icarocomix.icaromanagertv.mobile.remote.SystemPort
+import com.icarocomix.icaromanagertv.mobile.remote.SystemRemoteSession
+import com.icarocomix.icaromanagertv.mobile.remote.SystemRemoteState
+import com.icarocomix.icaromanagertv.mobile.remote.TvCommand
+import com.icarocomix.icaromanagertv.mobile.remote.TvControlRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,16 +39,48 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Possiede il [RemoteClient]: sopravvive alle rotazioni dello schermo senza far cadere il
- * collegamento. In background il collegamento resta aperto per un breve periodo di grazia
+ * Possiede il [RemoteClient] (companion) e la sessione del telecomando di sistema: sopravvive
+ * alle rotazioni dello schermo senza far cadere i collegamenti. In background il collegamento resta aperto per un breve periodo di grazia
  * (cambio rapido di app), poi si chiude per non consumare batteria e rete.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val client = RemoteClient(application, viewModelScope)
 
+    private val pairingStore = PairingStore(application)
+    private val atvIdentity = AtvIdentity()
+
+    /**
+     * Telecomando generale: sessione persistente con il servizio di sistema della TV (Android TV
+     * Remote v2), attiva anche quando Manager TV non è in esecuzione. Richiede l'abbinamento.
+     */
+    val systemRemote = SystemRemoteSession(application, viewModelScope, pairingStore, atvIdentity, AtvServiceFinder(application))
+
     /** Apertura dell'app sulla TV, anche quando è chiusa (vedi [TvStarter]). */
-    val starter = TvStarter(application, client, viewModelScope)
+    val starter = TvStarter(application, client, viewModelScope, pairingStore, atvIdentity, systemRemote)
+
+    private val companionPort = object : CompanionPort {
+        override val connected: Boolean get() = client.connection.value is Connection.Connected
+        override val playbackActive: Boolean get() = client.playback.value.active
+        override fun send(message: ClientMessage): Boolean = client.send(message)
+    }
+
+    private val systemPort = object : SystemPort {
+        override val availability: SystemAvailability
+            get() = when (systemRemote.state.value) {
+                is SystemRemoteState.Ready -> SystemAvailability.READY
+                SystemRemoteState.NotPaired, is SystemRemoteState.NeedsPairing -> SystemAvailability.UNPAIRED
+                else -> SystemAvailability.PAIRED
+            }
+        override val foregroundApp: String? get() = systemRemote.status.value.foregroundApp
+        override suspend fun press(keyCode: Int): SendOutcome = systemRemote.press(keyCode)
+        override suspend fun openLink(link: String): SendOutcome = systemRemote.openLink(link)
+    }
+
+    /** Instradamento dei comandi tra companion e servizio di sistema (vedi [RoutingPolicy]). */
+    private val router = TvControlRouter(companionPort, systemPort, viewModelScope)
+    private var lastFailureText: String? = null
+    private var lastFailureAt = 0L
     private var stopJob: Job? = null
     private val logExporter = CombinedLogExporter(application, client)
 
@@ -47,10 +94,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Esiti da mostrare all'utente; sopravvivono alla ricreazione dell'activity. */
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    init {
+        // L'app TV ha appena risposto: la TV è sicuramente accesa e in rete, quindi sollecito
+        // anche la sessione di sistema se era in attesa del tentativo successivo.
+        viewModelScope.launch {
+            client.connection.collect { if (it is Connection.Connected) systemRemote.reconnectNow() }
+        }
+    }
+
     fun onForeground() {
         stopJob?.cancel()
         stopJob = null
         client.start()
+        systemRemote.start()
     }
 
     fun onBackground() {
@@ -58,10 +114,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stopJob = viewModelScope.launch {
             delay(BACKGROUND_GRACE_MS)
             client.stop()
+            systemRemote.stop()
         }
     }
 
     fun send(message: ClientMessage): Boolean = client.send(message)
+
+    /**
+     * Comando del telecomando: il router sceglie il canale e fa da ripiego. Fuori dal main
+     * thread per la parte di rete; l'esito negativo diventa un messaggio (diradato, così una
+     * raffica di tasti senza TV non produce una raffica di avvisi).
+     */
+    fun command(command: TvCommand) {
+        viewModelScope.launch {
+            val result = router.send(command)
+            if (result is CommandResult.NotSent) reportFailure(result.reason)
+        }
+    }
+
+    /** Il volume si può comandare da qui (per i tasti fisici del telefono sulla schermata Telecomando). */
+    fun canRoute(command: TvCommand): Boolean = RoutingPolicy.routes(command, router.context()).isNotEmpty()
+
+    private suspend fun reportFailure(reason: CommandResult.Reason) {
+        val app = getApplication<Application>()
+        val text = when (reason) {
+            CommandResult.Reason.NOT_PAIRED -> app.getString(R.string.remote_not_paired)
+            CommandResult.Reason.NEEDS_PAIRING -> app.getString(R.string.remote_needs_pairing)
+            CommandResult.Reason.COMPANION_OFFLINE -> app.getString(R.string.not_connected)
+            CommandResult.Reason.UNREACHABLE -> app.getString(R.string.remote_unreachable)
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (text == lastFailureText && now - lastFailureAt < FAILURE_REPEAT_MS) return
+        lastFailureText = text
+        lastFailureAt = now
+        _messages.emit(text)
+    }
 
     /** Salva in [destination] il pacchetto di log TV + telefono, fuori dal main thread. */
     fun exportLogs(destination: Uri) {
@@ -89,6 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         starter.cancel()
+        systemRemote.stop()
         client.stop()
         super.onCleared()
     }
@@ -96,5 +184,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val TAG = "MainViewModel"
         const val BACKGROUND_GRACE_MS = 30_000L
+        const val FAILURE_REPEAT_MS = 4_000L
     }
 }

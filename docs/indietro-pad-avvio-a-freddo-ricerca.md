@@ -155,6 +155,8 @@ Modifiche:
 - l'abbinamento con codice non viene più proposto in automatico: resta una voce di menu
   facoltativa per i firmware che bloccano l'avvio automatico delle app e, se presente, è usato
   come ripiego dopo 10 s di attesa.
+  *Evoluzione (v1.10)*: l'abbinamento resta su richiesta ma è il prerequisito del telecomando
+  generale; vedi [telecomando-generale.md](telecomando-generale.md).
 
 ### Ricerca ricorsiva di default
 Il default dello stato condiviso passa a «attiva» (anche nella decodifica di messaggi senza il

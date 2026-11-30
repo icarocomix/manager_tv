@@ -40,6 +40,10 @@
     <!-- Avvio del player su comando del telefono mentre un'altra app è in primo piano: Android 10+
          lo consente solo alle app con il permesso di sovrapposizione concesso. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Installazione degli APK copiati sui dischi (v1.12): l'utente concede «Installa app
+         sconosciute» a Manager TV (o installa-tv.sh via ADB); ogni installazione chiede comunque
+         la conferma a schermo. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- App pensata per la TV: Leanback richiesto, touchscreen no (si usa il telecomando). -->
     <uses-feature
@@ -141,6 +145,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Esito delle installazioni di APK (PackageInstaller): raggiungibile solo dal
+             PendingIntent dell'app. -->
+        <receiver
+            android:name=".install.InstallResultReceiver"
+            android:exported="false" />
 
         <!-- URI content:// per passare i file dei dischi USB ai player esterni (file:// è vietato
              da Android 7). Il percorso radice copre qualunque punto di montaggio /storage/XXXX. -->

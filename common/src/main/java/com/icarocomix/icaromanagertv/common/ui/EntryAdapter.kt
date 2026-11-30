@@ -36,6 +36,9 @@ class EntryAdapter(
     private var listing: Listing = Listing.EMPTY
     private var visible: IntArray = IntArray(0)
     private var selected: Int = -1
+
+    /** Voci spuntate nella selezione multipla (solo telefono); vuoto fuori dalla selezione. */
+    private var checked: Set<Int> = emptySet()
     private var progress: ListingProgress = ListingProgress.EMPTY
 
     init {
@@ -73,6 +76,20 @@ class EntryAdapter(
     }
 
     /**
+     * Voci spuntate (indici dell'elenco completo). Ridisegno solo le righe che cambiano stato,
+     * così spuntare una voce in un elenco lungo non ricostruisce tutto.
+     */
+    fun setChecked(indices: Set<Int>) {
+        if (indices == checked) return
+        val changed = (checked - indices) + (indices - checked)
+        checked = indices.toSet()
+        for (index in changed) {
+            val position = positionOf(index)
+            if (position >= 0) notifyItemChanged(position)
+        }
+    }
+
+    /**
      * Avanzamento delle voci. Vale solo se riferito all'elenco mostrato ([ListingProgress.seq]):
      * uno arrivato per un elenco diverso resta in attesa e si applica quando l'elenco lo raggiunge.
      * Ridisegno soltanto le righe il cui valore cambia, con un payload che non tocca il resto.
@@ -107,7 +124,7 @@ class EntryAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val index = indexAt(position)
         val entry = listing.entries[index]
-        holder.bind(entry, index == selected)
+        holder.bind(entry, index == selected, index in checked)
         holder.bindProgress(progressOf(index))
         holder.itemView.setOnClickListener { onOpen(index) }
         holder.itemView.setOnLongClickListener {
@@ -148,8 +165,10 @@ class EntryAdapter(
             }
         }
 
-        fun bind(entry: Entry, isSelected: Boolean) {
-            icon.setImageResource(iconFor(entry.kind))
+        fun bind(entry: Entry, isSelected: Boolean, isChecked: Boolean = false) {
+            // Spuntata: la spunta prende il posto dell'icona del tipo, come nei file manager di sistema.
+            icon.setImageResource(if (isChecked) R.drawable.ic_check_circle else iconFor(entry.kind, entry.name))
+            itemView.isSelected = isChecked
             name.text = entry.name
             val text = detailText(entry)
             detail.text = text
@@ -171,6 +190,13 @@ class EntryAdapter(
 
     companion object {
         private val PAYLOAD_PROGRESS = Any()
+
+        /** Come [iconFor] per tipo, con l'icona dedicata ai pacchetti di installazione (.apk). */
+        fun iconFor(kind: EntryKind, name: String): Int =
+            if (kind == EntryKind.OTHER && isApk(name)) R.drawable.ic_apk else iconFor(kind)
+
+        /** Pacchetto di installazione Android: aprendolo la TV lo installa (v1.12). */
+        fun isApk(name: String): Boolean = name.endsWith(".apk", ignoreCase = true)
 
         fun iconFor(kind: EntryKind): Int = when (kind) {
             EntryKind.VOLUME -> R.drawable.ic_usb

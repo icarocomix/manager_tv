@@ -12,7 +12,10 @@ File manager per Android TV con telecomando da smartphone.
   offre un pad direzionale e una schermata Player (pausa, salti, inizio/fine, precedente/successivo,
   autoplay, miniatura/schermo intero sulla TV, volume della TV, sottotitoli e impostazioni del
   player della TV) con mini-barra per tornarci dal file manager; apre l'app sulla TV da remoto,
-  anche con la TV appena riaccesa, senza codici né passaggi sulla TV.
+  anche con la TV appena riaccesa, senza codici né passaggi sulla TV. Dalla v1.10 è anche un
+  **telecomando generale** della TV (Android TV / Google TV): pad, Home, accensione/standby,
+  volume, tasti multimediali e avvio rapido di Netflix, Disney+, Prime Video e Palinsesto, anche con
+  Manager TV chiusa sulla TV (abbinamento una tantum).
 
 Architettura, decisioni e limiti: [docs/icaromanagertv-architettura.md](docs/icaromanagertv-architettura.md);
 player integrato, miniatura, ripresa e playlist: [docs/player-integrato-playlist-resume.md](docs/player-integrato-playlist-resume.md);
@@ -23,7 +26,36 @@ controlli del player e pad del telefono come telecomando: [docs/pad-telefono-com
 OK = pausa, Giù = timeline, apertura dell'app e pannelli del player dal telefono: [docs/ok-pausa-timeline-avvio-remoto.md](docs/ok-pausa-timeline-avvio-remoto.md);
 Indietro a due livelli, pad del telefono, avvio a freddo dal telefono e ricerca ricorsiva di default: [docs/indietro-pad-avvio-a-freddo-ricerca.md](docs/indietro-pad-avvio-a-freddo-ricerca.md);
 nuovo nome e nuova icona: [docs/nome-manager-tv-e-nuova-icona.md](docs/nome-manager-tv-e-nuova-icona.md);
-scroll sincronizzato, interruttore di sincronizzazione, operazioni sui file e trasferimenti telefono ↔ TV: [docs/sincronizzazione-operazioni-file-trasferimenti.md](docs/sincronizzazione-operazioni-file-trasferimenti.md).
+scroll sincronizzato, interruttore di sincronizzazione, operazioni sui file e trasferimenti telefono ↔ TV: [docs/sincronizzazione-operazioni-file-trasferimenti.md](docs/sincronizzazione-operazioni-file-trasferimenti.md);
+telecomando generale e instradamento dei comandi tra companion e servizio di sistema: [docs/telecomando-generale.md](docs/telecomando-generale.md).
+
+## Telecomando generale (v1.10)
+
+Il telefono si apre sulla scheda **Telecomando** (barra in basso: Telecomando / File manager; se
+l'ultima scheda usata era il file manager e Manager TV si collega subito, riparte da lì).
+
+| Situazione sulla TV | Cosa funziona | Canale |
+|---|---|---|
+| Manager TV in primo piano e collegata | Pad con la semantica dell'elenco (Sinistra risale, OK apre), player integrato | App TV (WebSocket) |
+| Altra app o schermata Home, telefono abbinato | Pad, OK, Indietro, Home, accensione, volume, tasti multimediali, Sorgente, Impostazioni, app rapide | Servizio di sistema della TV |
+| Manager TV non in esecuzione, telefono abbinato | Come sopra; «Manager TV» la apre | Servizio di sistema della TV |
+| Telefono non abbinato | Solo con Manager TV collegata (comportamento delle versioni precedenti) | App TV |
+
+Abbinamento (una tantum, solo su richiesta): pulsante «Abbina» nella scheda Telecomando o menu ⋮ ›
+«Abbina la TV (telecomando generale)…»; la TV mostra un codice di 6 caratteri da digitare sul
+telefono. Il volume va al sistema anche con Manager TV aperta (vale per ogni app e per l'audio via
+HDMI-CEC); se il canale di sistema non risponde il comando passa all'app TV e viceversa. I tasti
+volume del telefono, sulla scheda Telecomando, regolano la TV.
+
+Requisiti e limiti dipendenti dalla TV:
+- TV o box **Android TV / Google TV** con il servizio di sistema «Android TV Remote» (lo stesso
+  dell'app Google TV); non coperte le TV Tizen, webOS e simili;
+- **accensione dallo standby**: funziona se la TV tiene la rete attiva in standby («Rete in
+  standby», «Accensione remota», «Avvio rapido»: il nome dipende dal produttore); dallo standby
+  profondo nessun comando via rete la raggiunge;
+- **app rapide**: si aprono se installate sulla TV; se il link dell'app non viene gestito si
+  ripiega sull'apertura per pacchetto (Play Store);
+- telefono e TV sulla stessa rete; se il router filtra mDNS si usa l'ultimo indirizzo noto.
 
 ## Uso del player
 
@@ -49,6 +81,7 @@ scroll sincronizzato, interruttore di sincronizzazione, operazioni sui file e tr
 | Telefono, pad | Home (casetta) | Schermata principale dell'app sulla TV: app in primo piano, video in miniatura, archivi |
 | Telefono, file manager | Pad nell'elenco | Su/Giù selezione, Sinistra risale (alla radice: va al pannello laterale), Destra/OK apre |
 | Telefono, pad | Fuori dall'elenco (pannello, ricerca, dialog, ripresa) | Stesso effetto dei tasti direzionali del telecomando della TV |
+| Telefono, pad | Manager TV non in primo piano (v1.10, con abbinamento) | Tasti di sistema della TV, come il telecomando fisico |
 
 La ricerca guarda anche nelle sottocartelle per impostazione predefinita; la casella «Anche nelle sottocartelle»
 la disattiva e la TV ricorda la scelta.
@@ -72,7 +105,8 @@ standby per inattività, che prima mettevano in pausa il video dopo circa 20 min
 | Telefono | Interruttore «Sincronizza con la TV» (attivo di default) | Attivo: la TV segue cartelle, selezione **e scorrimento** del telefono e viceversa. Spento: telefono e telecomando della TV navigano ciascuno per conto proprio |
 | TV, pannello laterale | Casella «Segui lo smartphone» | Stesso interruttore, visto e comandato dalla TV |
 | Telefono / TV | Riattivazione della sincronizzazione | La TV si porta sulla posizione del telefono (cartella, ricerca, selezione, scorrimento) |
-| Telefono | Pressione prolungata su una voce | Copia, Taglia, Rinomina, Elimina, Scarica sul telefono (solo file) |
+| Telefono | Pressione prolungata su una voce (v1.12) | Selezione multipla: i tocchi successivi aggiungono o tolgono voci; barra con Seleziona tutto, Copia, Taglia, Rinomina (una voce), Scarica sul telefono (solo file; più file in una cartella scelta), Elimina. «Indietro» chiude la selezione |
+| Telefono / TV | Apertura di un file `.apk` (v1.12) | La TV lo installa: copia nell'installer di sistema con avanzamento, conferma a schermo sulla TV (telecomando o pad del telefono), esito su TV e telefono |
 | Telefono | Barra «Appunti» → «Incolla qui» | Incolla nella cartella aperta sul telefono |
 | Telefono | «Carica» nella barra in basso | Copia o sposta file del telefono (più file) nella cartella aperta della TV |
 | Telefono, menu ⋮ | «Nuova cartella» | Crea una cartella nella cartella aperta |
@@ -83,6 +117,11 @@ viceversa. Le operazioni lunghe mostrano l'avanzamento su TV e telefono e si pos
 (un file lasciato a metà viene eliminato). Il pad del telefono resta un telecomando della TV anche
 con la sincronizzazione spenta. I trasferimenti telefono ↔ TV girano in un servizio in primo piano
 del telefono con notifica e pulsante «Annulla»: continuano anche uscendo dall'app.
+
+Operazioni su più voci: servono telefono e TV entrambi dalla v1.12 (con una TV precedente il
+telefono lo segnala invece di agire sulla sola prima voce). Installazione di APK: la prima volta
+la TV apre l'impostazione «Installa app sconosciute» per Manager TV (`installa-tv.sh` la concede
+già via ADB); i pacchetti divisi (`.apks`, `.xapk`) non sono gestiti.
 
 Scrittura sui dischi: da Android 11 serve «Accesso a tutti i file»; fino ad Android 10 il
 permesso di archiviazione (e i dischi USB sono scrivibili solo tramite «Aggiungi cartella»). Dalla
@@ -117,7 +156,7 @@ evento (tag `PlaybackController` e `PlayerEvents`). Il telefono scarica i log de
 |---|---|
 | `common` | Protocollo JSON/WebSocket, beacon UDP, ricerca condivisa, adattatore dell'elenco, dialog Info / Crediti, log su file ed esportazione ZIP, tema, icone |
 | `app-tv` | Player integrato Media3 con miniatura, posizioni salvate su SQLite, server NanoHTTPD/WebSocket, annuncio NSD + beacon UDP, servizio in primo piano, accesso ai dischi (POSIX + SAF), avvio dei player, UI Leanback |
-| `app-mobile` | Ricerca della TV (NSD + UDP), client OkHttp con riconnessione automatica, UI telecomando |
+| `app-mobile` | Ricerca della TV (NSD + UDP), client OkHttp con riconnessione automatica, sessione persistente con il servizio di sistema della TV, instradamento dei comandi, UI telecomando |
 
 ## Compilazione
 
@@ -125,7 +164,8 @@ Requisiti: JDK 17+ (testato con 21), Android SDK con platform 36 (`local.propert
 
 ```bash
 ./gradlew distApk                       # release di entrambe le app → build/outputs/apk/
-./gradlew :common:testDebugUnitTest     # test unitari
+./gradlew :common:testDebugUnitTest     # test unitari (protocolli)
+./gradlew :app-mobile:testDebugUnitTest # test unitari (instradamento dei comandi)
 ./gradlew assembleDebug                 # APK di debug
 ```
 
@@ -156,7 +196,7 @@ adb -s <telefono> install build/outputs/apk/app-mobile-release.apk
 ```
 
 `installa-tv.sh` installa l'app TV, le concede i permessi (lettura, «Accesso a tutti i file»,
-«Mostra sopra altre app»), la esclude dall'ottimizzazione della batteria e la avvia una volta:
+«Mostra sopra altre app», «Installa app sconosciute»), la esclude dall'ottimizzazione della batteria e la avvia una volta:
 sulla TV non serve nessun passaggio manuale. Installando l'APK in altro modo, al primo avvio
 l'app guida l'utente nella concessione dei permessi (lettura, «Accesso a tutti i file», «Mostra
 sopra altre app»), una schermata di sistema alla volta. Il primo avvio è indispensabile perché Android
@@ -171,10 +211,11 @@ telefono attende la TV fino a un minuto (il tempo di avvio dopo l'accensione) e 
 piano, senza codici né conferme. Non riparte se è stato spento con «Spegni server ed esci» nel
 pannello (fino alla successiva apertura dell'app).
 
-Facoltativo: se il firmware della TV blocca l'avvio automatico delle app, il menu ⋮ del telefono
-offre «Abbina la TV»: abbinamento una tantum con il servizio di controllo remoto di Android TV
-(la TV mostra un codice da digitare sul telefono, generato dal sistema della TV e non leggibile
-dalle app), poi usato come ripiego per aprire l'app.
+Facoltativo ma necessario per il telecomando generale: «Abbina» (scheda Telecomando o menu ⋮):
+abbinamento una tantum con il servizio di controllo remoto di Android TV (la TV mostra un codice
+da digitare sul telefono, generato dal sistema della TV e non leggibile dalle app). Serve a
+comandare la TV con Manager TV chiusa e come ripiego per aprire l'app sui firmware che ne
+bloccano l'avvio automatico.
 
 Installazione manuale senza script: `adb install` dell'APK, poi sulla TV aprire Manager TV,
 concedere lettura e «Accesso ai file» e abilitare «Avvio dal telefono»; oppure:
@@ -182,6 +223,7 @@ concedere lettura e «Accesso ai file» e abilitare «Avvio dal telefono»; oppu
 ```bash
 adb shell appops set --uid com.icarocomix.icaromanagertv.tv MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set com.icarocomix.icaromanagertv.tv SYSTEM_ALERT_WINDOW allow
+adb shell appops set com.icarocomix.icaromanagertv.tv REQUEST_INSTALL_PACKAGES allow
 ```
 
 ## Rete
@@ -191,7 +233,7 @@ adb shell appops set com.icarocomix.icaromanagertv.tv SYSTEM_ALERT_WINDOW allow
 | TCP 47810 (o libera) | HTTP/WebSocket della TV (`/ws`, `/api/info`, `/api/logs`) |
 | UDP 47811 | Beacon della TV e sonde del telefono (broadcast) |
 | mDNS | Servizio `_icaromgrtv._tcp` |
-| TCP 6466 / 6467 (sistema della TV) | Servizio di controllo remoto di Android TV (`_androidtvremote2._tcp`): comandi / abbinamento, usati dal telefono per aprire l'app |
+| TCP 6466 / 6467 (sistema della TV) | Servizio di controllo remoto di Android TV (`_androidtvremote2._tcp`): comandi / abbinamento, usati dal telefono come telecomando generale (sessione persistente in primo piano) e per aprire l'app |
 
 ## Grafica
 
