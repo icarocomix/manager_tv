@@ -14,6 +14,7 @@ class TvControlRouterTest {
         override var connected: Boolean = false,
         override var playbackActive: Boolean = false,
         var accepts: Boolean = true,
+        override var launchesApps: Boolean = false,
     ) : CompanionPort {
         val sent = mutableListOf<ClientMessage>()
         override fun send(message: ClientMessage): Boolean {
@@ -86,14 +87,42 @@ class TvControlRouterTest {
     }
 
     @Test
-    fun palinsestoUsesItsDeepLinkThenTheTvPackage() = runBlocking {
-        // Deep link non gestito (es. versione di Palinsesto senza il link): resta il launcher,
-        // quindi ripiego sull'apertura per pacchetto della variante TV (suffisso .tv).
+    fun palinsestoOpensThroughManagerTvLinkThenStoreAndReportsFailure() = runBlocking {
+        // Palinsesto non dichiara link: il sistema apre il trampolino di Manager TV; se la TV
+        // resta sul launcher (Manager TV assente o vecchia) ripiego sullo Store e lo segnalo.
         val system = FakeSystem(foregroundApp = "com.google.android.tvlauncher")
-        val router = TvControlRouter(FakeCompanion(), system, this, appCheckDelayMs = 0)
+        val problems = mutableListOf<QuickApp>()
+        val router = TvControlRouter(FakeCompanion(), system, this, appCheckDelayMs = 0, onLaunchProblem = { problems += it })
+        assertEquals(CommandResult.Sent(Route.SYSTEM), router.send(TvCommand.LaunchApp(QuickApp.PALINSESTO)))
+        kotlinx.coroutines.yield()
+        assertEquals(
+            listOf("icaromanagertv://launch?pkg=com.icarocomix.icarotube.tv", "market://launch?id=com.icarocomix.icarotube.tv"),
+            system.links,
+        )
+        assertEquals(listOf(QuickApp.PALINSESTO), problems)
+    }
+
+    @Test
+    fun palinsestoOpenedThroughManagerTvNeedsNoFallback() = runBlocking {
+        val system = FakeSystem(foregroundApp = "com.icarocomix.icarotube.tv")
+        val problems = mutableListOf<QuickApp>()
+        val router = TvControlRouter(FakeCompanion(), system, this, appCheckDelayMs = 0, onLaunchProblem = { problems += it })
         router.send(TvCommand.LaunchApp(QuickApp.PALINSESTO))
         kotlinx.coroutines.yield()
-        assertEquals(listOf("palinsesto://open", "market://launch?id=com.icarocomix.icarotube.tv"), system.links)
+        assertEquals(listOf("icaromanagertv://launch?pkg=com.icarocomix.icarotube.tv"), system.links)
+        assertEquals(emptyList<QuickApp>(), problems)
+    }
+
+    @Test
+    fun launchAppFallsBackToManagerTvWhenNotPaired() = runBlocking {
+        val companion = FakeCompanion(connected = true, launchesApps = true)
+        val unpaired = FakeSystem(availability = SystemAvailability.UNPAIRED)
+        val router = TvControlRouter(companion, unpaired, this, appCheckDelayMs = 0)
+        assertEquals(CommandResult.Sent(Route.COMPANION), router.send(TvCommand.LaunchApp(QuickApp.NETFLIX)))
+
+        // TV precedente alla 1.13: non sa aprire app, quindi manca l'abbinamento (non il companion).
+        val old = TvControlRouter(FakeCompanion(connected = true), unpaired, this, appCheckDelayMs = 0)
+        assertEquals(CommandResult.NotSent(CommandResult.Reason.NOT_PAIRED), old.send(TvCommand.LaunchApp(QuickApp.PALINSESTO)))
     }
 
     @Test

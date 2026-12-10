@@ -53,6 +53,7 @@ import com.icarocomix.icaromanagertv.common.protocol.AppVersions
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.common.protocol.Entry
 import com.icarocomix.icaromanagertv.common.protocol.EntryKind
+import com.icarocomix.icaromanagertv.common.protocol.StreamTicket
 import com.icarocomix.icaromanagertv.common.protocol.FileOpKind
 import com.icarocomix.icaromanagertv.common.protocol.TvStatus
 import com.icarocomix.icaromanagertv.common.protocol.Listing
@@ -76,6 +77,7 @@ import com.icarocomix.icaromanagertv.mobile.remote.VolumeKey
 import com.icarocomix.icaromanagertv.mobile.transfer.TransferCenter
 import com.icarocomix.icaromanagertv.mobile.transfer.TransferJob
 import com.icarocomix.icaromanagertv.mobile.transfer.TransferState
+import com.icarocomix.icaromanagertv.mobile.watch.PhonePlayerActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -206,6 +208,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playerAutoplay: SwitchCompat
     private lateinit var playerTvLayout: Button
     private lateinit var playerSubtitles: Button
+    private lateinit var playerWatchPhone: Button
+
+    /** Richiesta di visione sul telefono in corso: ignoro i tocchi ripetuti. */
+    private var watchOpening = false
     private lateinit var playerPad: View
     private lateinit var playerVolumeSeek: SeekBar
     private lateinit var playerVolumeSpacer: View
@@ -288,6 +294,13 @@ class MainActivity : AppCompatActivity() {
                     combine(viewModel.client.connection, viewModel.systemRemote.state, viewModel.systemRemote.status, ::Triple)
                         .collect { (connection, state, tv) -> remotePanel.render(connection, state, tv) }
                 }
+                // Play/pausa e riga «in riproduzione» del Telecomando: stessa fonte di verità dei
+                // tasti del Manager (stato pubblicato dalla TV), qualunque sia l'origine del comando.
+                launch {
+                    combine(viewModel.client.connection, viewModel.client.playback, ::Pair)
+                        .collect { (connection, playback) -> remotePanel.renderPlayback(connection, playback) }
+                }
+                launch { viewModel.launching.collect(remotePanel::renderLaunching) }
             }
         }
 
@@ -475,7 +488,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindNavigation() {
         remoteScreen = findViewById(R.id.remote_screen)
-        remotePanel = RemoteScreen(remoteScreen, viewModel)
+        remotePanel = RemoteScreen(remoteScreen, viewModel) {
+            // Dal Telecomando ai comandi completi del player, che vivono nella scheda File manager.
+            selectTab(Tab.FILES, byUser = false)
+            showPlayer()
+        }
         navRemote = findViewById(R.id.nav_remote)
         navFiles = findViewById(R.id.nav_files)
         navRemote.setOnClickListener { selectTab(Tab.REMOTE, byUser = true) }
@@ -548,6 +565,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.player_volume_down).setOnClickListener { playerCommand(it, PlayerAction.VOLUME_DOWN) }
         playerVolumeMute.setOnClickListener { playerCommand(it, PlayerAction.MUTE) }
         playerSubtitles = findViewById(R.id.player_subtitles)
+        playerWatchPhone = findViewById(R.id.player_watch_phone)
+        // Aggancio: il telefono riceve il file della TV dalla posizione attuale della TV.
+        playerWatchPhone.setOnClickListener { watchOnPhone(fromTv = true) }
         playerSubtitles.setOnClickListener { openTvPlayerPanel(it, UiCommand.PLAYER_SUBTITLES) }
         findViewById<Button>(R.id.player_settings).setOnClickListener { openTvPlayerPanel(it, UiCommand.PLAYER_SETTINGS) }
         bindVolumeSeek()
@@ -881,6 +901,8 @@ class MainActivity : AppCompatActivity() {
         setEnabledLook(playerPrevious, state.hasPrevious)
         setEnabledLook(playerNext, state.hasNext)
         setEnabledLook(playerSubtitles, state.subtitles)
+        playerWatchPhone.visibility =
+            if (StreamTicket.isPlayable(state.kind) && tvSupportsPhoneViewing()) View.VISIBLE else View.GONE
 
         val duration = state.durationMs
         nowBarProgress.progress = if (duration > 0) ((state.positionMs * 1000) / duration).toInt() else 0
@@ -1233,6 +1255,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        override fun watch(seq: Int, index: Int) {
+            val entry = viewModel.client.listing.value?.takeIf { it.seq == seq }?.entries?.getOrNull(index)
+            if (entry == null || !StreamTicket.isPlayable(entry.kind)) return toast(getString(R.string.watch_only_media))
+            watchOnPhone(fromTv = false, seq = seq, index = index)
+        }
+
+        override fun canWatch(): Boolean = tvSupportsPhoneViewing()
+
         override fun visibleIndices(): IntArray {
             val listing = viewModel.client.listing.value ?: return IntArray(0)
             return SearchText.visibleIndices(listing.entries, search.text.toString())
@@ -1250,6 +1280,45 @@ class MainActivity : AppCompatActivity() {
         }
         if (!tvSupportsMultiOps()) return toast(getString(R.string.multi_needs_tv_update))
         send(ClientMessage.FileOp(op, seq, indices.first(), indices = indices))
+    }
+
+    private fun tvSupportsPhoneViewing(): Boolean {
+        val connected = viewModel.client.connection.value as? Connection.Connected ?: return false
+        return AppVersions.atLeast(connected.serverVersion, AppVersions.PHONE_VIEWING)
+    }
+
+    /** TV che espone stato e comandi per la visione sincronizzata (v1.15). */
+    private fun tvSupportsPhoneSync(): Boolean {
+        val connected = viewModel.client.connection.value as? Connection.Connected ?: return false
+        return AppVersions.atLeast(connected.serverVersion, AppVersions.PHONE_SYNC)
+    }
+
+    /**
+     * Visione sul telefono (v1.14): chiedo alla TV il gettone del file (voce dell'elenco o file
+     * in riproduzione sulla TV) e apro il player del telefono. Aprirla non invia comandi al
+     * player della TV: la TV continua esattamente come prima.
+     *
+     * Dal player della TV ([fromTv]) e con una TV ≥ 1.15 la visione è sincronizzata: il telefono
+     * prosegue dal punto della TV e la segue (v1.15); da elenco resta indipendente.
+     */
+    private fun watchOnPhone(fromTv: Boolean, seq: Int = -1, index: Int = -1) {
+        if (!tvSupportsPhoneViewing()) return toast(getString(R.string.watch_needs_tv_update))
+        if (watchOpening) return
+        watchOpening = true
+        val synced = fromTv && tvSupportsPhoneSync()
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { runCatching { viewModel.client.openStream(fromTv, seq, index) } }
+                result
+                    .onSuccess { (ticket, tv) -> startActivity(PhonePlayerActivity.intent(this@MainActivity, ticket, tv, synced)) }
+                    .onFailure { e ->
+                        Log.w(TAG, "Visione sul telefono non aperta", e)
+                        toast(getString(R.string.watch_open_failed, e.message ?: e.javaClass.simpleName))
+                    }
+            } finally {
+                watchOpening = false
+            }
+        }
     }
 
     private fun tvSupportsMultiOps(): Boolean {

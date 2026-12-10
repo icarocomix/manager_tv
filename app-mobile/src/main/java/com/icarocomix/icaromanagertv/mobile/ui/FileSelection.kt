@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.TextView
 import com.icarocomix.icaromanagertv.common.protocol.EntryKind
+import com.icarocomix.icaromanagertv.common.protocol.StreamTicket
 import com.icarocomix.icaromanagertv.common.protocol.Listing
 import com.icarocomix.icaromanagertv.common.ui.EntryAdapter
 import com.icarocomix.icaromanagertv.mobile.R
@@ -30,6 +31,12 @@ class FileSelection(
         fun delete(seq: Int, indices: List<Int>)
         fun download(seq: Int, indices: List<Int>)
 
+        /** Guarda sul telefono la voce [index] (v1.14): solo un video o un audio. */
+        fun watch(seq: Int, index: Int)
+
+        /** La TV collegata gestisce la visione sul telefono. */
+        fun canWatch(): Boolean
+
         /** Indici delle voci visibili ora (filtro di ricerca compreso), per «Seleziona tutto». */
         fun visibleIndices(): IntArray
         fun message(text: String)
@@ -37,6 +44,8 @@ class FileSelection(
 
     private val count: TextView = bar.findViewById(R.id.sel_count)
     private val rename: ImageButton = bar.findViewById(R.id.sel_rename)
+    private val selectAllButton: View = bar.findViewById(R.id.sel_all)
+    private val watch: View = bar.findViewById(R.id.sel_watch)
     private val checked = LinkedHashSet<Int>()
     private var seq = -1
 
@@ -44,7 +53,8 @@ class FileSelection(
 
     init {
         bar.findViewById<View>(R.id.sel_close).setOnClickListener { clear() }
-        bar.findViewById<View>(R.id.sel_all).setOnClickListener { selectAll() }
+        selectAllButton.setOnClickListener { selectAll() }
+        watch.setOnClickListener { act { s, items -> if (items.size == 1) actions.watch(s, items.first()) } }
         bar.findViewById<View>(R.id.sel_copy).setOnClickListener { act { s, items -> actions.copy(s, items, move = false) } }
         bar.findViewById<View>(R.id.sel_cut).setOnClickListener { act { s, items -> actions.copy(s, items, move = true) } }
         rename.setOnClickListener { act { s, items -> if (items.size == 1) actions.rename(s, items.first()) } }
@@ -118,6 +128,13 @@ class FileSelection(
         count.text = bar.resources.getQuantityString(R.plurals.sel_count, n, n)
         rename.isEnabled = n == 1
         rename.alpha = if (n == 1) 1f else DISABLED_ALPHA
+        // «Guarda sul telefono» solo per un singolo video o audio. Prende il posto di «Seleziona
+        // tutto», così la barra resta larga uguale sui telefoni da 360 dp; «Seleziona tutto»
+        // ricompare appena si spunta una seconda voce.
+        val single = checked.singleOrNull()?.let { listing()?.takeIf { l -> l.seq == seq }?.entries?.getOrNull(it) }
+        val canWatch = single != null && StreamTicket.isPlayable(single.kind) && actions.canWatch()
+        watch.visibility = if (canWatch) View.VISIBLE else View.GONE
+        selectAllButton.visibility = if (canWatch) View.GONE else View.VISIBLE
         adapter.setChecked(checked.toSet())
     }
 

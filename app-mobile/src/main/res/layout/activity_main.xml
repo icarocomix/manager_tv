@@ -483,6 +483,15 @@
                 android:contentDescription="@string/action_select_all"
                 android:src="@drawable/ic_select_all" />
 
+            <!-- Visione sul telefono (v1.14): solo con un singolo video/audio, al posto di sel_all. -->
+            <ImageButton
+                android:id="@+id/sel_watch"
+                style="@style/Widget.IcaroManager.SelectionButton"
+                android:contentDescription="@string/action_watch_phone"
+                android:src="@drawable/ic_watch_phone"
+                android:tint="@color/accent"
+                android:visibility="gone" />
+
             <ImageButton
                 android:id="@+id/sel_copy"
                 style="@style/Widget.IcaroManager.SelectionButton"

@@ -72,4 +72,13 @@ class RoutingPolicyTest {
             assertTrue(RoutingPolicy.routes(command, connected.copy(system = SystemAvailability.UNPAIRED)).isEmpty())
         }
     }
+
+    @Test
+    fun launchGoesToSystemThenManagerTv() {
+        val launcher = ctx(companion = true).copy(companionLaunchesApps = true)
+        assertEquals(listOf(Route.SYSTEM, Route.COMPANION), RoutingPolicy.routes(TvCommand.LaunchApp(QuickApp.NETFLIX), launcher))
+        assertEquals(listOf(Route.SYSTEM, Route.COMPANION), RoutingPolicy.routes(TvCommand.LaunchApp(QuickApp.PALINSESTO), launcher))
+        // TV precedente alla 1.13: il companion non apre app.
+        assertEquals(listOf(Route.SYSTEM), RoutingPolicy.routes(TvCommand.LaunchApp(QuickApp.PALINSESTO), ctx(companion = true)))
+    }
 }

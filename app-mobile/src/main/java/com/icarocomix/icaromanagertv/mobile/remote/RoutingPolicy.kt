@@ -24,6 +24,8 @@ data class RoutingContext(
     val system: SystemAvailability,
     /** App in primo piano sulla TV secondo il servizio di sistema; null se ignota. */
     val foregroundApp: String?,
+    /** Manager TV collegata e abbastanza recente da aprire app per pacchetto (v1.13). */
+    val companionLaunchesApps: Boolean = false,
 )
 
 /**
@@ -36,7 +38,9 @@ data class RoutingContext(
  *   primo piano, altrimenti al sistema (che li consegna all'app in riproduzione);
  * - volume: al sistema (vale per qualunque app e anche per l'audio via HDMI-CEC), con il
  *   companion come ripiego;
- * - Home di sistema, accensione, altri tasti di sistema e app esterne: solo sistema.
+ * - Home di sistema, accensione, altri tasti di sistema: solo sistema;
+ * - app esterne: prima il sistema con il link dell'app (per Palinsesto quello di Manager TV),
+ *   poi Manager TV con l'apertura per pacchetto (utile senza abbinamento).
  *
  * Il risultato è l'elenco ordinato dei canali da provare, già filtrato per disponibilità: vuoto
  * se nessun canale può eseguire il comando ora.
@@ -53,11 +57,13 @@ object RoutingPolicy {
             is TvCommand.Media ->
                 if (companionOwnsKeys && ctx.companionPlaybackActive) listOf(Route.COMPANION, Route.SYSTEM) else listOf(Route.SYSTEM)
             is TvCommand.Volume -> listOf(Route.SYSTEM, Route.COMPANION)
-            TvCommand.SystemHome, TvCommand.Power, is TvCommand.SystemKey, is TvCommand.LaunchApp -> listOf(Route.SYSTEM)
+            TvCommand.SystemHome, TvCommand.Power, is TvCommand.SystemKey -> listOf(Route.SYSTEM)
+            is TvCommand.LaunchApp -> listOf(Route.SYSTEM, Route.COMPANION)
         }
         return preferred.filter { route ->
             when (route) {
-                Route.COMPANION -> ctx.companionConnected && command.companionMessage != null
+                Route.COMPANION -> ctx.companionConnected && command.companionMessage != null &&
+                    (command !is TvCommand.LaunchApp || ctx.companionLaunchesApps)
                 Route.SYSTEM -> ctx.system != SystemAvailability.UNPAIRED
             }
         }

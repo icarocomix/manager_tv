@@ -1,9 +1,13 @@
 package com.icarocomix.icaromanagertv.mobile.remote
 
+import androidx.annotation.StringRes
 import com.icarocomix.icaromanagertv.common.atv.AtvKeys
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
+import com.icarocomix.icaromanagertv.common.protocol.LaunchableApps
 import com.icarocomix.icaromanagertv.common.protocol.PlayerAction
+import com.icarocomix.icaromanagertv.common.protocol.Protocol
 import com.icarocomix.icaromanagertv.common.protocol.RemoteKey
+import com.icarocomix.icaromanagertv.mobile.R
 
 /** Tasti di navigazione: stesso significato del telecomando fisico, due rappresentazioni. */
 enum class NavKey(val keyCode: Int, val companion: RemoteKey) {
@@ -30,19 +34,24 @@ enum class MediaKey(val keyCode: Int, val companion: PlayerAction) {
 }
 
 /**
- * App apribili dal telecomando. Il link è quello che l'app dichiara per i propri contenuti (lo
- * stesso usato dai telecomandi Android TV più diffusi; per Palinsesto il suo deep link); se la
- * TV non lo gestisce si ripiega sull'apertura per pacchetto tramite il Play Store ([storeLink]),
- * che avvia l'app se è installata. [packageName] è il pacchetto della versione per Android TV,
- * [phonePackage] quello della versione per telefono, da cui la UI prende l'icona se installata.
+ * App apribili dal telecomando. [link] è quello che l'app dichiara per i propri contenuti (lo
+ * stesso usato dai telecomandi Android TV più diffusi); se la TV non lo gestisce si ripiega
+ * sull'apertura per pacchetto tramite il Play Store ([storeLink]), che avvia l'app se è
+ * installata. [packageName] è il pacchetto della versione per Android TV (validato dalla TV con
+ * [LaunchableApps]), [phonePackage] quello della versione per telefono, da cui la UI prende
+ * l'icona se installata.
  */
-enum class QuickApp(val packageName: String, val link: String, val phonePackage: String?) {
-    NETFLIX("com.netflix.ninja", "https://www.netflix.com/title", "com.netflix.mediaclient"),
-    DISNEY_PLUS("com.disney.disneyplus", "https://www.disneyplus.com", "com.disney.disneyplus"),
-    PRIME_VIDEO("com.amazon.amazonvideo.livingroom", "https://app.primevideo.com", "com.amazon.avod.thirdpartyclient"),
+enum class QuickApp(val packageName: String, val link: String, val phonePackage: String?, @StringRes val label: Int) {
+    NETFLIX(LaunchableApps.NETFLIX, "https://www.netflix.com/title", "com.netflix.mediaclient", R.string.app_netflix),
+    DISNEY_PLUS(LaunchableApps.DISNEY_PLUS, "https://www.disneyplus.com", "com.disney.disneyplus", R.string.app_disney_plus),
+    PRIME_VIDEO(LaunchableApps.PRIME_VIDEO, "https://app.primevideo.com", "com.amazon.avod.thirdpartyclient", R.string.app_prime_video),
 
-    /** Palinsesto (IcaroComix), variante TV dell'app con suffisso `.tv`; icona inclusa nell'app. */
-    PALINSESTO("com.icarocomix.icarotube.tv", "palinsesto://open", null),
+    /**
+     * Palinsesto (IcaroComix), variante TV con suffisso `.tv`; icona inclusa nell'app. Non
+     * dichiara alcun link e, installata a mano, il Play Store non la avvia: il link è quello di
+     * Manager TV ([Protocol.appLaunchLink]), che la apre dal launcher della TV.
+     */
+    PALINSESTO(LaunchableApps.PALINSESTO, Protocol.appLaunchLink(LaunchableApps.PALINSESTO), null, R.string.app_palinsesto),
     ;
 
     val storeLink: String get() = "market://launch?id=$packageName"
@@ -90,5 +99,8 @@ sealed interface TvCommand {
         override val systemKeyCode get() = keyCode
     }
 
-    data class LaunchApp(val app: QuickApp) : TvCommand
+    /** Apertura di un'app: link via sistema, oppure per pacchetto tramite Manager TV (v1.13). */
+    data class LaunchApp(val app: QuickApp) : TvCommand {
+        override val companionMessage get() = ClientMessage.LaunchApp(app.packageName)
+    }
 }

@@ -75,14 +75,23 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="*/*" />
         </intent>
+        <!-- App dell'avvio rapido del telefono (LaunchableApps): senza dichiararle risulterebbero
+             non installate e non le potrei aprire per pacchetto. -->
+        <package android:name="com.icarocomix.icarotube.tv" />
+        <package android:name="com.netflix.ninja" />
+        <package android:name="com.disney.disneyplus" />
+        <package android:name="com.amazon.amazonvideo.livingroom" />
     </queries>
 
+    <!-- largeHeap: il buffer del player integrato vive nell'heap Java e per i file 4K molto
+         pesanti viene dimensionato sulla memoria concessa (PlaybackController.loadControl). -->
     <application
         android:name=".TvApp"
         android:allowBackup="false"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
@@ -116,6 +125,26 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="open"
+                    android:scheme="icaromanagertv" />
+            </intent-filter>
+        </activity>
+
+        <!-- Trampolino invisibile (v1.13): il telefono apre icaromanagertv://launch?pkg=… tramite il
+             servizio di sistema e questa activity, in primo piano, apre l'app richiesta (solo
+             quelle di LaunchableApps). taskAffinity vuota: non riporta in primo piano Manager TV. -->
+        <activity
+            android:name=".ui.AppLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="launch"
                     android:scheme="icaromanagertv" />
             </intent-filter>
         </activity>

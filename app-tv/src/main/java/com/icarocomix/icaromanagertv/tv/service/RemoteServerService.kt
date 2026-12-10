@@ -26,6 +26,7 @@ import com.icarocomix.icaromanagertv.tv.R
 import com.icarocomix.icaromanagertv.tv.TvApp
 import com.icarocomix.icaromanagertv.tv.discovery.TvAnnouncer
 import com.icarocomix.icaromanagertv.tv.server.RemoteServer
+import com.icarocomix.icaromanagertv.tv.storage.NodeRef
 import com.icarocomix.icaromanagertv.tv.ui.TvMainActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -81,7 +82,7 @@ class RemoteServerService : Service() {
     private fun startServer() {
         val name = LocalNetwork.deviceName(this)
         val started = try {
-            RemoteServer.start(app, app.controller, app.files, app.playback, app.logExporter, app.appScope, name, app.serverId, CreditsDialog.versionName(this))
+            RemoteServer.start(app, app.controller, app.files, app.playback, app.progressStore, app.streams, app.logExporter, app.appScope, name, app.serverId, CreditsDialog.versionName(this))
         } catch (e: IOException) {
             Log.e(TAG, "Server non avviato", e)
             app.publishServerInfo(TvApp.ServerInfo(running = false))
@@ -139,7 +140,17 @@ class RemoteServerService : Service() {
             Log.i(TAG, "Evento archiviazione ${intent.action} su $path")
             when (intent.action) {
                 Intent.ACTION_MEDIA_MOUNTED -> app.controller.onVolumesChanged()
-                else -> app.controller.onVolumeRemoved(path)
+                else -> {
+                    app.controller.onVolumeRemoved(path)
+                    // Visioni del telefono sul disco scollegato: ritiro i gettoni, così il
+                    // telefono riceve subito «file non più disponibile» invece di ritentare.
+                    if (path != null) {
+                        val revoked = app.streams.revokeWhere { node ->
+                            (node.ref as? NodeRef.Posix)?.file?.path?.let { it == path || it.startsWith("$path/") } == true
+                        }
+                        if (revoked > 0) Log.i(TAG, "Gettoni di flusso ritirati per $path: $revoked")
+                    }
+                }
             }
         }
     }

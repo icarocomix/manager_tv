@@ -167,3 +167,48 @@ Stato globale della riproduzione unico e sincronizzato tra TV e telefono.
 - `app-mobile/src/main/res/layout/{activity_main,screen_player}.xml` (`screen_player` nuovo)
 - `app-mobile/src/main/res/drawable/bg_now_bar.xml` (nuovo)
 - `app-mobile/src/main/res/values/{strings,styles}.xml`
+
+## Decisioni in vigore: buffering dei file locali pesanti (v1.13)
+
+Obiettivo: riproduzione stabile di file 4K oltre 20 GB (remux a 60–100 Mbit/s) letti da USB,
+memoria interna o SAF.
+
+- **Causa degli stalli**: Media3 1.10 classifica `file://` e `content://` come riproduzione
+  locale e applica valori pensati per file leggeri: buffer video di circa 19,6 MB (1,5–3 s di un
+  remux 4K), minimo 1 s, ripartenza dopo uno stallo con 1 s in memoria, durata prioritaria sui
+  byte. Un rallentamento del disco svuota il buffer e la ripartenza con così poco margine produce
+  stalli a raffica; con l'audio che riparte prima del video si percepisce anche la perdita di
+  sincronismo.
+- **Buffer dimensionato sulla memoria**: quota dell'heap concesso all'app (35%, 20% sulle TV «low
+  RAM»), tra 32 e 256 MB; `largeHeap` sull'app TV, perché i campioni stanno nell'heap Java. Durate
+  locali 20 s minimo / 60 s massimo, avvio con 2,5 s, ripartenza dopo uno stallo con 5 s; i byte
+  prevalgono sulla durata (nessun OutOfMemoryError con bitrate estremi).
+- **Estrattori**: ricerca a bitrate costante per i file senza indice; finestra di ricerca dei
+  timestamp TS portata a circa 1,3 MB (a 100 Mbit/s la predefinita, ~110 KB, può non contenere un
+  PCR: durata e salti falliscono). Sei tentativi di lettura prima di dichiarare un errore di I/O.
+- **Ripristino invece della chiusura**: errori transitori (I/O non specificato, posizione di
+  lettura fuori intervallo, timeout, «bloccato in buffering» segnalato da ExoPlayer come errore
+  non specificato, risorse del decoder riprese dal sistema, scrittura audio fallita) fanno
+  ripreparare il player sullo stesso file e sull'ultima posizione nota, con attesa crescente
+  (1, 2, 3 s), fino a 3 volte in 2 minuti; oltre, chiusura con messaggio come prima. Playlist,
+  posizione salvata e stato play/pausa restano intatti; un messaggio avvisa al primo tentativo.
+- **Diagnostica**: inizio, posizione caricata e durata di ogni stallo nei log esportabili, insieme
+  alla dimensione del buffer scelta all'avvio.
+- Alternative scartate: *durata prioritaria sui byte* (rischio di esaurire l'heap con bitrate
+  alti); *buffer su disco* (cache su file: doppia lettura del disco già lento); *watchdog che
+  forza un salto durante il buffering* (con un disco lento ma attivo peggiora, il caso bloccato lo
+  copre già il rilevamento interno di ExoPlayer, ora recuperato).
+
+### Vincoli noti
+- Il limite reale resta il disco: un remux 4K a 100 Mbit/s richiede ~12,5 MB/s sostenuti; dischi
+  USB 2 a basso consumo o alimentati dalla TV, NTFS su alcuni firmware e letture concorrenti
+  (copie in corso) possono non bastare. Il buffer più ampio assorbe i rallentamenti, non una
+  banda media insufficiente.
+- Con un heap piccolo (TV senza `largeHeap` effettivo) il buffer resta vicino al minimo di 32 MB.
+- Formati non gestiti dal decoder della TV (DTS, profili HEVC oltre le capacità) continuano a
+  passare al player esterno.
+
+### Punti aperti
+- Verifica sulla TV con file 4K oltre 20 GB da USB: dimensione del buffer nei log, numero e durata
+  degli stalli prima e dopo, salti in avanti e indietro, ripresa dopo un ripristino.
+

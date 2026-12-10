@@ -370,7 +370,18 @@ class BrowserController(
             is ClientMessage.Sync -> setSync(message.enabled)
             is ClientMessage.Scroll -> s.setScroll(message.seq, message.index)
             is ClientMessage.FileOp -> handleFileOp(s, message)
+            is ClientMessage.LaunchApp -> launchApp(message.packageName)
         }
+    }
+
+    /**
+     * Apertura di un'app chiesta dal telefono (avvio rapido, v1.13). Il pacchetto è già filtrato
+     * dal decoder; l'esito negativo e l'avviso di avvio da background tornano come toast, che il
+     * server inoltra anche al telefono: chi ha premuto il riquadro sa perché non si è aperta.
+     */
+    private fun launchApp(packageName: String) {
+        val result = launcher.launchApp(packageName)
+        result.message?.let(::toast)
     }
 
     // ------------------------------------------------------------------ sincronizzazione

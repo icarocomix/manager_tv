@@ -242,6 +242,19 @@
                     android:text="@string/player_settings" />
             </LinearLayout>
 
+            <!-- Visione sul telefono (v1.14): aggancia il file della TV dal punto in cui è e lo
+                 riproduce sul telefono; le due visioni restano indipendenti. Nascosto con TV < 1.14. -->
+            <Button
+                android:id="@+id/player_watch_phone"
+                style="@style/Widget.IcaroManager.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:drawableStart="@drawable/ic_watch_phone"
+                android:text="@string/watch_phone_also"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
             <!-- Volume di sistema della TV: muto, passo giù, cursore assoluto (nascosto se la TV ha
                  il volume fisso e lo inoltra via HDMI-CEC), passo su. -->
             <View

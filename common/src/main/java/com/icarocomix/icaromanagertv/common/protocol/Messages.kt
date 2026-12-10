@@ -196,6 +196,15 @@ sealed class ClientMessage {
         /** Voci su cui agire: [indices] se presenti, altrimenti la sola [index]. */
         val targets: List<Int> get() = indices.ifEmpty { if (index >= 0) listOf(index) else emptyList() }
     }
+
+    // ---- v1.13. Un server precedente lo scarta come messaggio sconosciuto: il telefono lo invia
+    // solo a una TV che lo gestisce ([AppVersions.APP_LAUNCH]).
+
+    /**
+     * Apre sulla TV l'app [packageName] tramite il suo launcher (Leanback o normale). Ammessi solo
+     * i pacchetti di [LaunchableApps]; l'esito negativo torna al telefono come toast.
+     */
+    data class LaunchApp(val packageName: String) : ClientMessage()
 }
 
 /**

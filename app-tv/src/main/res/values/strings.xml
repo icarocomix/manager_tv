@@ -15,6 +15,8 @@
     <string name="error_saf_revoked">Autorizzazione della cartella scaduta o disco scollegato: aggiungi di nuovo la cartella.</string>
     <string name="error_open_uri">Impossibile preparare «%1$s» per il player.</string>
     <string name="error_open_denied">Il sistema ha negato l\'apertura di «%1$s».</string>
+    <string name="error_app_not_installed">L\'app %1$s non è installata sulla TV.</string>
+    <string name="error_app_launch">La TV non è riuscita ad aprire %1$s.</string>
     <string name="error_no_player">Nessuna app installata può aprire «%1$s». Installa un player come VLC.</string>
     <string name="error_generic">Errore: %1$s</string>
     <string name="warning_background_start">Il player potrebbe non comparire: apri Manager TV sulla TV o abilita «Avvio dal telefono».</string>
@@ -72,6 +74,7 @@
     <string name="player_last_item">È l\'ultimo file della cartella</string>
     <string name="player_playlist_done">Riproduzione della cartella terminata</string>
     <string name="player_error">Riproduzione interrotta (%1$s)</string>
+    <string name="player_recovering">Lettura del file rallentata: riprendo dallo stesso punto…</string>
     <string name="player_format_unsupported">Formato di «%1$s» non supportato dal player integrato: apro un player esterno</string>
     <string name="player_audio_unsupported">L\'audio di «%1$s» non è decodificabile da questa TV: apro un player esterno</string>
     <string name="player_video_unsupported">Il video di «%1$s» non è decodificabile da questa TV: apro un player esterno</string>
@@ -184,4 +187,10 @@
     <string name="apk_err_blocked">bloccata dal sistema della TV</string>
     <string name="apk_err_generic">errore dell\'installer di sistema</string>
     <string name="ui_start_failed">Il sistema della TV non ha aperto la schermata richiesta: aprila con il telecomando.</string>
+
+    <!-- Visione sul telefono (v1.14): messaggi inviati al telefono come risposta HTTP. -->
+    <string name="stream_err_tv_idle">La TV non sta riproducendo nulla da guardare sul telefono</string>
+    <string name="stream_err_kind">Sul telefono si possono guardare solo video e audio</string>
+    <string name="stream_err_gone">Il file non è più disponibile sulla TV (disco scollegato o app riavviata): riaprilo dall\'elenco</string>
+    <string name="stream_err_read">Lettura del file non riuscita sulla TV</string>
 </resources>

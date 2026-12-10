@@ -27,7 +27,8 @@ OK = pausa, Giù = timeline, apertura dell'app e pannelli del player dal telefon
 Indietro a due livelli, pad del telefono, avvio a freddo dal telefono e ricerca ricorsiva di default: [docs/indietro-pad-avvio-a-freddo-ricerca.md](docs/indietro-pad-avvio-a-freddo-ricerca.md);
 nuovo nome e nuova icona: [docs/nome-manager-tv-e-nuova-icona.md](docs/nome-manager-tv-e-nuova-icona.md);
 scroll sincronizzato, interruttore di sincronizzazione, operazioni sui file e trasferimenti telefono ↔ TV: [docs/sincronizzazione-operazioni-file-trasferimenti.md](docs/sincronizzazione-operazioni-file-trasferimenti.md);
-telecomando generale e instradamento dei comandi tra companion e servizio di sistema: [docs/telecomando-generale.md](docs/telecomando-generale.md).
+telecomando generale e instradamento dei comandi tra companion e servizio di sistema: [docs/telecomando-generale.md](docs/telecomando-generale.md);
+visione sul telefono sincronizzata con la TV o indipendente: [docs/visione-sul-telefono.md](docs/visione-sul-telefono.md).
 
 ## Telecomando generale (v1.10)
 
@@ -54,8 +55,18 @@ Requisiti e limiti dipendenti dalla TV:
   standby», «Accensione remota», «Avvio rapido»: il nome dipende dal produttore); dallo standby
   profondo nessun comando via rete la raggiunge;
 - **app rapide**: si aprono se installate sulla TV; se il link dell'app non viene gestito si
-  ripiega sull'apertura per pacchetto (Play Store);
+  ripiega sull'apertura per pacchetto (Play Store). Palinsesto non dichiara un link e il Play Store
+  rifiuta un'app installata a mano: dalla v1.13.1 la apre Manager TV (serve Manager TV ≥ 1.13.1
+  installata sulla TV, anche chiusa) tramite un suo link che il servizio di sistema sa aprire;
+  senza abbinamento la apre Manager TV collegata. Sotto i riquadri compare «Apertura di …» e, se
+  l'app non arriva in primo piano, un messaggio con il motivo probabile;
 - telefono e TV sulla stessa rete; se il router filtra mDNS si usa l'ultimo indirizzo noto.
+
+Scheda Telecomando (v1.13): una riga di stato con accensione a destra; con un file in
+riproduzione su Manager TV una riga con titolo, stato (in riproduzione, in pausa, caricamento) e
+tempo, che al tocco apre i comandi completi del player; il tasto play/pausa, in evidenza, mostra
+Pausa durante la riproduzione e Riproduci in pausa o a player fermo, qualunque sia l'origine del
+comando. Sorgente e Impostazioni della TV sono in fondo, con etichetta.
 
 ## Uso del player
 
@@ -95,8 +106,45 @@ Il volume è quello di sistema della TV: i cambi fatti con il telecomando della 
 telefono entro un secondo. Sui box HDMI con volume fisso (gestito dal televisore via HDMI-CEC) il
 telefono mostra solo i tasti −/+/muto, senza cursore.
 
+File molto pesanti (v1.13): il buffer del player è dimensionato sulla memoria concessa all'app
+(circa un terzo dell'heap, 32–256 MB) invece dei ~20 MB predefiniti per i file locali, e un errore
+transitorio di lettura o uno stallo prolungato fa ripartire il player dallo stesso punto (fino a
+3 volte in 2 minuti) invece di chiuderlo. Durata e frequenza degli stalli finiscono nei log
+esportabili: stalli frequenti con un remux 4K indicano un disco USB lento (meglio USB 3 e
+alimentazione propria) o un file system lento (NTFS su alcune TV), non un limite del player.
+
 Durante la riproduzione (non in pausa) la TV tiene lo schermo acceso: niente salvaschermo né
 standby per inattività, che prima mettevano in pausa il video dopo circa 20 minuti.
+
+## Visione sul telefono (v1.14, sincronizzata dalla v1.15)
+
+Un video o un audio del disco della TV si può guardare anche sul telefono: il telefono riproduce
+con un proprio player il file letto in streaming dalla TV (HTTP con richieste `Range`, salti senza
+scaricare il resto).
+
+- **Guarda anche sul telefono** (schermata del player della TV): la visione **passa al telefono
+  senza ricominciare** e resta **in sincrono** con la TV (caso tipico: ci si sposta in un'altra
+  stanza senza fermare il film). Il telefono segue posizione, pausa, velocità e passaggio al file
+  successivo della TV, correggendo i piccoli scarti con la velocità di riproduzione (±8 %,
+  impercettibile) e quelli oltre 2 s con un salto. Play, pausa e salti dati sul telefono valgono
+  anche per la TV. Tornati davanti alla TV basta chiudere il telefono: la TV è già al punto giusto.
+  Se la TV chiude il player, il telefono prosegue da solo.
+- **Guarda sul telefono** (tocco lungo su un solo video/audio, icona del telefono nella barra di
+  selezione): il telefono parte dal punto salvato dalla TV, la TV non viene toccata.
+- **Chiudi** sul telefono (X, Indietro, chiusura della finestrella) ferma solo il telefono; **Stop**
+  sulla TV, o dal telecomando del player della TV, ferma solo la TV.
+- **Finestrella** (Picture-in-Picture, anche uscendo con Home): la visione continua mentre si usa
+  il file manager o il Telecomando, per esempio per avviare o fermare la TV.
+- Interruzioni di rete: fino a 5 nuovi tentativi automatici dal punto raggiunto (anche se la TV
+  cambia indirizzo), poi **Riprova**. Disco scollegato o app della TV riavviata: il file va riaperto
+  dall'elenco. Codec non supportati dal telefono (es. alcuni HEVC 10 bit, DTS, TrueHD): messaggio
+  esplicito, la TV continua.
+
+Serve Manager TV ≥ 1.14 sulla TV: con una TV precedente i pulsanti non compaiono; la visione
+sincronizzata richiede la TV ≥ 1.15 (con una TV 1.14 il telefono parte dal punto della TV e poi
+procede da solo). I file 4K ad
+alto bitrate possono superare la banda Wi-Fi verso il telefono (non c'è transcodifica), e due
+letture contemporanee su un disco USB 2.0 lento possono rallentare anche la TV.
 
 ## Sincronizzazione e operazioni sui file (v1.9)
 
@@ -230,7 +278,7 @@ adb shell appops set com.icarocomix.icaromanagertv.tv REQUEST_INSTALL_PACKAGES a
 
 | Porta | Uso |
 |---|---|
-| TCP 47810 (o libera) | HTTP/WebSocket della TV (`/ws`, `/api/info`, `/api/logs`) |
+| TCP 47810 (o libera) | HTTP/WebSocket della TV (`/ws`, `/api/info`, `/api/logs`, `/api/upload`, `/api/download`, `/api/stream/open`, `/api/stream`) |
 | UDP 47811 | Beacon della TV e sonde del telefono (broadcast) |
 | mDNS | Servizio `_icaromgrtv._tcp` |
 | TCP 6466 / 6467 (sistema della TV) | Servizio di controllo remoto di Android TV (`_androidtvremote2._tcp`): comandi / abbinamento, usati dal telefono come telecomando generale (sessione persistente in primo piano) e per aprire l'app |

@@ -1,21 +1,28 @@
 package com.icarocomix.icaromanagertv.tv.server
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.icarocomix.icaromanagertv.common.files.FileNames
+import com.icarocomix.icaromanagertv.common.net.ByteRange
 import com.icarocomix.icaromanagertv.common.net.LocalNetwork
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.common.protocol.Protocol
 import com.icarocomix.icaromanagertv.common.protocol.ProtocolCodec
 import com.icarocomix.icaromanagertv.common.protocol.ServerMessage
+import com.icarocomix.icaromanagertv.common.protocol.StreamTicket
+import com.icarocomix.icaromanagertv.common.protocol.SyncSnapshot
 import com.icarocomix.icaromanagertv.tv.R
 import com.icarocomix.icaromanagertv.tv.controller.BrowserController
 import com.icarocomix.icaromanagertv.tv.diagnostics.LogExporter
 import com.icarocomix.icaromanagertv.tv.playback.PlaybackController
+import com.icarocomix.icaromanagertv.tv.playback.ProgressStore
 import com.icarocomix.icaromanagertv.tv.storage.FileOperationException
 import com.icarocomix.icaromanagertv.tv.storage.FileOperations
 import com.icarocomix.icaromanagertv.tv.storage.MediaTypes
+import com.icarocomix.icaromanagertv.tv.storage.Node
 import com.icarocomix.icaromanagertv.tv.storage.PendingFile
+import com.icarocomix.icaromanagertv.tv.stream.StreamRegistry
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.MIME_PLAINTEXT
 import fi.iki.elonen.NanoHTTPD.Method
@@ -55,6 +62,8 @@ class RemoteServer private constructor(
     private val controller: BrowserController,
     private val files: FileOperations,
     private val playback: PlaybackController,
+    private val store: ProgressStore,
+    private val streams: StreamRegistry<Node>,
     private val logExporter: LogExporter,
     private val serverName: String,
     private val serverId: String,
@@ -154,6 +163,8 @@ class RemoteServer private constructor(
     override fun serveHttp(session: IHTTPSession): Response {
         // Il caricamento dal telefono è l'unica richiesta con un corpo (v1.9).
         if (session.uri == Protocol.UPLOAD_PATH) return serveUpload(session)
+        // Comando della visione sincronizzata (v1.15): POST senza corpo, parametri nell'URL.
+        if (session.uri == Protocol.STREAM_CONTROL_PATH) return serveStreamControl(session)
         if (session.method != Method.GET) {
             return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "Metodo non consentito")
         }
@@ -172,6 +183,9 @@ class RemoteServer private constructor(
             )
             Protocol.LOGS_PATH -> serveLogs(session)
             Protocol.DOWNLOAD_PATH -> serveDownload(session)
+            Protocol.STREAM_OPEN_PATH -> serveStreamOpen(session)
+            Protocol.STREAM_PATH -> serveStream(session)
+            Protocol.STREAM_SYNC_PATH -> serveStreamSync(session)
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
     }
@@ -322,6 +336,195 @@ class RemoteServer private constructor(
         }
     }
 
+    // ------------------------------------------------------------------ visione sul telefono (v1.14)
+
+    /**
+     * Emette il gettone di flusso per la visione sul telefono. Due origini, mutuamente esclusive:
+     * - [Protocol.SOURCE_TV]: il file che la TV sta riproducendo, dalla sua posizione attuale
+     *   («aggancio»). Leggo solo l'istantanea del player: la TV non viene toccata;
+     * - [Protocol.SEQ_PARAM] + [Protocol.INDEX_PARAM]: una voce dell'elenco del telefono, dal
+     *   punto salvato dalla TV se vale la pena riprenderlo.
+     * La risposta va solo a chi la chiede: niente broadcast, gli altri telefoni non ne sanno nulla.
+     */
+    private fun serveStreamOpen(session: IHTTPSession): Response {
+        if (!hasValidId(session)) {
+            Log.w(TAG, "Apertura di un flusso rifiutata da ${session.remoteIpAddress}: id mancante o errato")
+            return failure(Response.Status.FORBIDDEN, "Identificativo della TV non valido")
+        }
+        val source = param(session, Protocol.SOURCE_PARAM)
+        val node: Node
+        val startMs: Long
+        val durationMs: Long
+        when {
+            source == Protocol.SOURCE_TV -> {
+                val now = playback.nowPlaying()
+                    ?: return failure(Response.Status.CONFLICT, context.getString(R.string.stream_err_tv_idle))
+                node = now.node
+                startMs = now.positionAt(SystemClock.elapsedRealtime())
+                durationMs = now.durationMs
+            }
+            source != null -> return failure(Response.Status.BAD_REQUEST, "Origine ${Protocol.SOURCE_PARAM} sconosciuta")
+            else -> {
+                val seq = param(session, Protocol.SEQ_PARAM)?.toIntOrNull()
+                val index = param(session, Protocol.INDEX_PARAM)?.toIntOrNull()
+                node = (if (seq != null && index != null) controller.downloadNode(seq, index) else null)
+                    ?: return failure(Response.Status.CONFLICT, context.getString(R.string.download_err_gone))
+                // Lettura SQLite breve sul thread della richiesta: NanoHTTPD ne usa uno per connessione.
+                val saved = store.load(node)?.takeIf { ProgressStore.isWorthResuming(it.positionMs, it.durationMs) }
+                startMs = saved?.positionMs ?: 0
+                durationMs = saved?.durationMs ?: -1
+            }
+        }
+        if (!StreamTicket.isPlayable(node.kind)) {
+            return failure(Response.Status.UNSUPPORTED_MEDIA_TYPE, context.getString(R.string.stream_err_kind))
+        }
+        val ticket = ticketFor(node, startMs, durationMs)
+        Log.i(TAG, "Visione sul telefono di «${node.name}» per ${session.remoteIpAddress} (origine ${source ?: "elenco"}, da ${startMs} ms)")
+        return newFixedLengthResponse(Response.Status.OK, "application/json", ticket.encode()).apply {
+            addHeader("Cache-Control", "no-store")
+        }
+    }
+
+    /**
+     * Stato del player della TV per la visione sincronizzata del telefono (v1.15). Il telefono la
+     * interroga circa una volta al secondo: niente log per richiesta, solo la lettura della copia
+     * dello stato (volatile) e l'emissione del gettone, che per lo stesso file restituisce sempre
+     * lo stesso e ne rinnova la validità. La posizione è estrapolata all'istante della risposta.
+     */
+    private fun serveStreamSync(session: IHTTPSession): Response {
+        if (!hasValidId(session)) {
+            Log.w(TAG, "Sincronizzazione rifiutata a ${session.remoteIpAddress}: id mancante o errato")
+            return failure(Response.Status.FORBIDDEN, "Identificativo della TV non valido")
+        }
+        val now = playback.nowPlaying()
+        val snapshot = if (now == null || !StreamTicket.isPlayable(now.node.kind)) {
+            SyncSnapshot.IDLE
+        } else {
+            val positionMs = now.positionAt(SystemClock.elapsedRealtime())
+            SyncSnapshot(
+                active = true,
+                ticket = ticketFor(now.node, positionMs, now.durationMs),
+                positionMs = positionMs,
+                playing = now.playing,
+                advancing = now.advancing,
+                speed = now.speed,
+            )
+        }
+        return newFixedLengthResponse(Response.Status.OK, "application/json", snapshot.encode()).apply {
+            addHeader("Cache-Control", "no-store")
+        }
+    }
+
+    /**
+     * Comando della visione sincronizzata al player della TV (v1.15): play, pausa o salto. Lo
+     * eseguo solo se il gettone è quello del file che la TV sta riproducendo; altrimenti 409 e il
+     * telefono, alla prossima interrogazione, passa al file nuovo.
+     */
+    private fun serveStreamControl(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return failure(Response.Status.METHOD_NOT_ALLOWED, "Metodo non consentito")
+        }
+        if (!hasValidId(session)) {
+            Log.w(TAG, "Comando sincronizzato rifiutato a ${session.remoteIpAddress}: id mancante o errato")
+            return failure(Response.Status.FORBIDDEN, "Identificativo della TV non valido")
+        }
+        val token = param(session, Protocol.TOKEN_PARAM)
+        if (!StreamTicket.isValidToken(token)) return failure(Response.Status.BAD_REQUEST, "Gettone non valido")
+        val command = param(session, Protocol.COMMAND_PARAM)
+        val seekMs = param(session, Protocol.POSITION_PARAM)?.toLongOrNull()
+        val play: Boolean? = when (command) {
+            Protocol.CMD_PLAY -> true
+            Protocol.CMD_PAUSE -> false
+            Protocol.CMD_SEEK -> null
+            else -> return failure(Response.Status.BAD_REQUEST, "Comando sconosciuto")
+        }
+        if (command == Protocol.CMD_SEEK && (seekMs == null || seekMs < 0)) {
+            return failure(Response.Status.BAD_REQUEST, "Posizione non valida")
+        }
+        val now = playback.nowPlaying()
+            ?: return failure(Response.Status.CONFLICT, context.getString(R.string.stream_err_tv_idle))
+        // Confronto i gettoni senza emetterne: il file del gettone deve essere quello in riproduzione.
+        val node = streams.resolve(token)
+        if (node == null || ProgressStore.keyOf(node) != ProgressStore.keyOf(now.node)) {
+            return failure(Response.Status.CONFLICT, "La TV riproduce un altro file")
+        }
+        Log.i(TAG, "Comando sincronizzato da ${session.remoteIpAddress}: $command${seekMs?.let { " a $it ms" }.orEmpty()}")
+        playback.syncCommand(now.node, play, if (command == Protocol.CMD_SEEK) seekMs else null)
+        return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "OK").apply {
+            addHeader("Cache-Control", "no-store")
+        }
+    }
+
+    private fun ticketFor(node: Node, startMs: Long, durationMs: Long) = StreamTicket(
+        token = streams.issue(node),
+        name = node.name,
+        kind = node.kind,
+        size = node.size,
+        mime = MediaTypes.mimeFor(node.name),
+        startMs = startMs,
+        durationMs = durationMs,
+    )
+
+    /**
+     * Flusso del file di un gettone, con richieste `Range` a intervallo singolo: il player del
+     * telefono salta e riprende senza scaricare i byte precedenti. Sola lettura e indipendente
+     * dal player della TV: fermare l'uno non tocca l'altro.
+     */
+    private fun serveStream(session: IHTTPSession): Response {
+        if (!hasValidId(session)) {
+            Log.w(TAG, "Flusso rifiutato a ${session.remoteIpAddress}: id mancante o errato")
+            return failure(Response.Status.FORBIDDEN, "Identificativo della TV non valido")
+        }
+        val token = param(session, Protocol.TOKEN_PARAM)
+        if (!StreamTicket.isValidToken(token)) return failure(Response.Status.BAD_REQUEST, "Gettone non valido")
+        val node = streams.resolve(token)
+            ?: return failure(Response.Status.GONE, context.getString(R.string.stream_err_gone))
+        val file = try {
+            files.openForStream(node)
+        } catch (e: FileOperationException) {
+            // Disco scollegato o permesso revocato: il gettone non serve più.
+            Log.w(TAG, "Flusso di «${node.name}» non leggibile", e)
+            streams.revoke(token!!)
+            return failure(Response.Status.GONE, e.message ?: context.getString(R.string.stream_err_gone))
+        }
+        val mime = MediaTypes.mimeFor(node.name)
+        val response = when (val range = ByteRange.parse(session.headers["range"], file.length)) {
+            is ByteRange.Full -> if (file.length >= 0) {
+                newFixedLengthResponse(Response.Status.OK, mime, file.input, file.length)
+            } else {
+                newChunkedResponse(Response.Status.OK, mime, file.input)
+            }
+            is ByteRange.Partial -> try {
+                file.skipTo(range.start)
+                newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, file.input, range.length).apply {
+                    addHeader("Content-Range", range.contentRange)
+                }
+            } catch (e: IOException) {
+                closeQuietly(file.input)
+                Log.w(TAG, "Posizionamento a ${range.start} in «${node.name}» non riuscito", e)
+                return failure(Response.Status.INTERNAL_ERROR, context.getString(R.string.stream_err_read))
+            }
+            is ByteRange.Unsatisfiable -> {
+                closeQuietly(file.input)
+                return failure(Response.Status.RANGE_NOT_SATISFIABLE, "Intervallo fuori dal file").apply {
+                    addHeader("Content-Range", range.contentRange)
+                }
+            }
+        }
+        Log.d(TAG, "Flusso di «${node.name}» a ${session.remoteIpAddress}: ${session.headers["range"] ?: "intero"}")
+        return response.apply {
+            addHeader("Accept-Ranges", "bytes")
+            addHeader("Cache-Control", "no-store")
+        }
+    }
+
+    private fun closeQuietly(input: java.io.Closeable) {
+        try {
+            input.close()
+        } catch (_: IOException) {
+        }
+    }
+
     override fun openWebSocket(handshake: IHTTPSession): WebSocket = ClientSocket(handshake)
 
     // ------------------------------------------------------------------ WebSocket
@@ -423,6 +626,8 @@ class RemoteServer private constructor(
             controller: BrowserController,
             files: FileOperations,
             playback: PlaybackController,
+            store: ProgressStore,
+            streams: StreamRegistry<Node>,
             logExporter: LogExporter,
             scope: CoroutineScope,
             serverName: String,
@@ -430,12 +635,12 @@ class RemoteServer private constructor(
             appVersion: String,
         ): RemoteServer {
             val server = try {
-                RemoteServer(Protocol.DEFAULT_PORT, context, controller, files, playback, logExporter, serverName, serverId, appVersion).also {
+                RemoteServer(Protocol.DEFAULT_PORT, context, controller, files, playback, store, streams, logExporter, serverName, serverId, appVersion).also {
                     it.start(SOCKET_TIMEOUT_MS, false)
                 }
             } catch (e: BindException) {
                 Log.w(TAG, "Porta ${Protocol.DEFAULT_PORT} occupata, uso una porta libera", e)
-                RemoteServer(0, context, controller, files, playback, logExporter, serverName, serverId, appVersion).also {
+                RemoteServer(0, context, controller, files, playback, store, streams, logExporter, serverName, serverId, appVersion).also {
                     it.start(SOCKET_TIMEOUT_MS, false)
                 }
             }

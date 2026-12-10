@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Play/pausa della scheda Telecomando: azione principale del trasporto, riconoscibile dal bordo
+     d'accento senza confondersi con l'OK del pad (pieno d'accento). -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/accent_dim">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/surface_high" />
+            <stroke android:width="2dp" android:color="@color/accent" />
+        </shape>
+    </item>
+</ripple>

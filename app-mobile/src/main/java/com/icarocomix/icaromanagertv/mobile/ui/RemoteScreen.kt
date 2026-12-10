@@ -6,10 +6,14 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import com.icarocomix.icaromanagertv.common.atv.AtvKeys
+import com.icarocomix.icaromanagertv.common.protocol.EntryKind
+import com.icarocomix.icaromanagertv.common.protocol.PlaybackState
+import com.icarocomix.icaromanagertv.common.util.TimeFormat
 import com.icarocomix.icaromanagertv.mobile.R
 import com.icarocomix.icaromanagertv.mobile.client.Connection
 import com.icarocomix.icaromanagertv.mobile.launch.AtvException
@@ -24,16 +28,30 @@ import com.icarocomix.icaromanagertv.common.R as CommonR
 
 /**
  * Schermata «Telecomando»: collega i tasti ai [TvCommand] (il canale lo sceglie il router nel
- * ViewModel) e mostra lo stato dei due canali. Tenuta fuori da [MainActivity] perché non
- * condivide nulla con file manager e player oltre al ViewModel.
+ * ViewModel) e mostra lo stato dei due canali, della riproduzione di Manager TV e dell'apertura
+ * delle app. Tenuta fuori da [MainActivity] perché non condivide nulla con file manager e player
+ * oltre al ViewModel; [onOpenPlayer] porta ai comandi completi del player.
  */
-class RemoteScreen(private val root: View, private val viewModel: MainViewModel) {
+class RemoteScreen(
+    private val root: View,
+    private val viewModel: MainViewModel,
+    private val onOpenPlayer: () -> Unit,
+) {
 
     private val context = root.context
     private val status: TextView = root.findViewById(R.id.remote_status)
-    private val companion: TextView = root.findViewById(R.id.remote_companion)
     private val pair: Button = root.findViewById(R.id.remote_pair)
     private val volumeValue: TextView = root.findViewById(R.id.remote_volume_value)
+    private val playPause: ImageButton = root.findViewById(R.id.remote_play_pause)
+    private val now: View = root.findViewById(R.id.remote_now)
+    private val nowIcon: ImageView = root.findViewById(R.id.remote_now_icon)
+    private val nowTitle: TextView = root.findViewById(R.id.remote_now_title)
+    private val nowState: TextView = root.findViewById(R.id.remote_now_state)
+    private val launching: View = root.findViewById(R.id.remote_launching)
+    private val launchingText: TextView = root.findViewById(R.id.remote_launching_text)
+
+    /** Ultimo stato mostrato dal tasto play/pausa: evito di ridisegnarlo a ogni secondo. */
+    private var shownPlaying: Boolean? = null
 
     /** Controlli che esistono solo grazie al servizio di sistema: attenuati senza abbinamento. */
     private val systemOnly = mutableListOf<View>()
@@ -79,6 +97,7 @@ class RemoteScreen(private val root: View, private val viewModel: MainViewModel)
             }
         }
         pair.setOnClickListener { viewModel.starter.pairNow() }
+        now.setOnClickListener { onOpenPlayer() }
     }
 
     /**
@@ -115,7 +134,7 @@ class RemoteScreen(private val root: View, private val viewModel: MainViewModel)
         }
 
     fun render(connection: Connection, state: SystemRemoteState, tv: SystemTvStatus) {
-        status.text = when (state) {
+        val base = when (state) {
             SystemRemoteState.NotPaired -> context.getString(R.string.remote_state_not_paired)
             is SystemRemoteState.Stopped -> context.getString(R.string.remote_state_stopped, state.tvName)
             is SystemRemoteState.Connecting -> context.getString(R.string.remote_state_connecting, state.tvName)
@@ -129,16 +148,16 @@ class RemoteScreen(private val root: View, private val viewModel: MainViewModel)
             is SystemRemoteState.NeedsPairing -> context.getString(R.string.remote_state_needs_pairing, state.tvName)
         }
         val unpaired = state is SystemRemoteState.NotPaired || state is SystemRemoteState.NeedsPairing
+        // Una sola riga di stato: con Manager TV collegata e telecomando non abbinato conta che i
+        // tasti funzionano (via Manager TV); il pulsante «Abbina» resta comunque visibile.
+        status.text = when {
+            connection !is Connection.Connected -> base
+            state is SystemRemoteState.NotPaired -> context.getString(R.string.remote_state_manager_only, connection.serverName)
+            else -> context.getString(R.string.remote_state_with_manager, base)
+        }
         pair.visibility = if (unpaired) View.VISIBLE else View.GONE
         // Restano cliccabili: il tocco spiega che cosa manca (messaggio dal router).
         systemOnly.forEach { it.alpha = if (unpaired) DISABLED_ALPHA else 1f }
-
-        if (connection is Connection.Connected) {
-            companion.visibility = View.VISIBLE
-            companion.text = context.getString(R.string.remote_state_companion, connection.serverName)
-        } else {
-            companion.visibility = View.GONE
-        }
 
         val volume = tv.volume
         volumeValue.visibility = if (volume != null) View.VISIBLE else View.GONE
@@ -151,6 +170,47 @@ class RemoteScreen(private val root: View, private val viewModel: MainViewModel)
         }
     }
 
+    /**
+     * Stato del player di Manager TV, la stessa fonte di verità dei tasti del Manager
+     * ([PlaybackState.playing] è l'intenzione play/pausa pubblicata dalla TV, non lo stato
+     * istantaneo del buffer: il tasto non lampeggia durante le ricariche). Vale qualunque sia
+     * l'origine del cambio: questo tasto, il Manager, il telecomando fisico o la TV stessa.
+     *
+     * Senza riproduzione in Manager TV (o senza collegamento) lo stato di un'altra app non è
+     * noto al telefono: il tasto mostra «Riproduci» e invia comunque play/pausa all'app attiva.
+     */
+    fun renderPlayback(connection: Connection, playback: PlaybackState) {
+        val active = connection is Connection.Connected && playback.active
+        val playing = active && playback.playing
+        if (shownPlaying != playing) {
+            shownPlaying = playing
+            playPause.setImageResource(if (playing) CommonR.drawable.ic_pause else CommonR.drawable.ic_play)
+            playPause.contentDescription = context.getString(if (playing) R.string.remote_pause else R.string.remote_play)
+        }
+
+        now.visibility = if (active) View.VISIBLE else View.GONE
+        if (!active) return
+        nowIcon.setImageResource(if (playback.kind == EntryKind.AUDIO) CommonR.drawable.ic_music else CommonR.drawable.ic_movie)
+        nowTitle.text = playback.title.orEmpty()
+        val time = if (playback.durationMs > 0) {
+            "${TimeFormat.format(playback.positionMs)} / ${TimeFormat.format(playback.durationMs)}"
+        } else {
+            TimeFormat.format(playback.positionMs)
+        }
+        nowState.text = when {
+            playback.resumePending -> context.getString(R.string.remote_now_resume)
+            playback.buffering && playback.playing -> context.getString(R.string.remote_now_buffering, time)
+            playback.playing -> context.getString(R.string.remote_now_playing, time)
+            else -> context.getString(R.string.remote_now_paused, time)
+        }
+    }
+
+    /** Riscontro dell'apertura di un'app in corso (null: nessuna). */
+    fun renderLaunching(app: QuickApp?) {
+        launching.visibility = if (app != null) View.VISIBLE else View.GONE
+        if (app != null) launchingText.text = context.getString(R.string.remote_app_launching, context.getString(app.label))
+    }
+
     /** Riquadro di un'app: vista, app, icona inclusa (se c'è) e monogramma di ripiego. */
     private class AppTile(
         val viewId: Int,
@@ -161,7 +221,9 @@ class RemoteScreen(private val root: View, private val viewModel: MainViewModel)
     )
 
     private companion object {
-        const val DISABLED_ALPHA = 0.45f
+        // 0,55: testo attenuato almeno 3:1 sul fondo (target per lo stato disattivato), ancora
+        // ben distinguibile dai controlli attivi.
+        const val DISABLED_ALPHA = 0.55f
 
         val APP_TILES = listOf(
             AppTile(R.id.app_netflix, QuickApp.NETFLIX, "N", 0xFFE50914.toInt()),

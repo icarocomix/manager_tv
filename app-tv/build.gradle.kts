@@ -29,6 +29,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            it.maxHeapSize = "512m"
+            it.maxParallelForks = 1
+        }
+    }
 }
 
 dependencies {
@@ -46,4 +53,6 @@ dependencies {
     // Sessione multimediale: il sistema della TV vede una riproduzione attiva (scheda "In
     // riproduzione", comandi vocali e tasti del telecomando instradati al player integrato).
     implementation("androidx.media3:media3-session:1.10.0")
+    // Test JVM della logica pura (gettoni di flusso della visione sul telefono).
+    testImplementation("junit:junit:4.13.2")
 }

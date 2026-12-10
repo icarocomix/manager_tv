@@ -74,10 +74,39 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
 ### App rapide
 - Netflix, Disney+, Prime Video e **Palinsesto** (app IcaroComix, variante TV
   `com.icarocomix.icarotube.tv`); YouTube è stato sostituito da Palinsesto (v1.11).
-- Apertura con il link dichiarato dall'app (pacchetti della versione per Android TV; per
-  Palinsesto il deep link `palinsesto://open`). Se dopo 4 s la TV riporta in primo piano un'altra
-  app, ripiego sull'apertura per pacchetto tramite il Play Store; se la TV non comunica l'app in
-  primo piano non si ripiega, per non aprire due volte la stessa app.
+- Elenco chiuso dei pacchetti in `:common` (`LaunchableApps`), condiviso da telefono e TV.
+- App con link dichiarato (Netflix, Disney+, Prime Video): prima il servizio di sistema con il
+  link; se dopo 4 s la TV riporta in primo piano un'altra app, ripiego sull'apertura per pacchetto
+  tramite il Play Store; se anche questa non la porta in primo piano entro altri 4 s, messaggio al
+  telefono. Senza abbinamento, o con il sistema irraggiungibile, apertura tramite Manager TV.
+- **Palinsesto (v1.13)**: non dichiara alcun deep link (`palinsesto://open` non esiste nel suo
+  manifest), quindi l'invio del link falliva sempre e il ripiego via Play Store, oltre a partire
+  solo dopo 4 s e solo se la TV comunicava l'app in primo piano, viene rifiutato dal Play Store
+  per un'app installata a mano (Netflix, Disney+ e Prime Video funzionano perché dichiarano i
+  propri link).
+- **Trampolino di Manager TV (v1.13.1)**: il servizio di sistema apre
+  `icaromanagertv://launch?pkg=<pacchetto>`, dichiarato da un'activity invisibile di Manager TV
+  (`AppLaunchActivity`, tema NoDisplay, task separato, fuori dai recenti). Avviata dal sistema è
+  in primo piano, quindi apre l'app dal launcher della TV (`getLeanbackLaunchIntentForPackage`,
+  poi launcher normale) senza il blocco degli avvii da background; funziona anche con Manager TV
+  chiusa. Accetta solo i pacchetti di `LaunchableApps`. Se dopo 4 s l'app non è in primo piano
+  (Manager TV assente o precedente alla 1.13.1) ripiego sullo Store e poi messaggio.
+- **Evoluzione**: nella v1.13.0 Palinsesto passava prima dal messaggio companion `launch`; con
+  Manager TV solo in background e senza permesso di sovrapposizione Android 10+ scarta l'avvio.
+  Ora tutte le app seguono l'ordine sistema → companion; il companion resta il ripiego senza
+  abbinamento.
+- Messaggio companion `launch` (v1.13): la TV accetta solo i pacchetti di `LaunchableApps`
+  (filtrati già dal decoder), li dichiara nelle `<queries>` del manifest (senza, da Android 11
+  risulterebbero non installati) e rimanda l'esito negativo come toast, inoltrato al telefono.
+  Il telefono lo usa solo con una TV ≥ 1.13 (`AppVersions.APP_LAUNCH`): una TV precedente lo
+  scarterebbe in silenzio. Da Android 10 l'avvio da background richiede il permesso di
+  sovrapposizione, già chiesto dalla procedura permessi della TV; senza, la TV lo segnala.
+- Alternative scartate: *aggiungere il deep link a Palinsesto* (modifica a un progetto esterno,
+  non risolve le versioni già installate; resta possibile in futuro, il telefono lo userebbe come
+  link dichiarato); *intent URI* (`intent:#Intent;package=…`) via servizio di sistema (gestione
+  non documentata e diversa tra firmware).
+- Riscontro: «Apertura di …» sotto i riquadri finché la TV non comunica l'app in primo piano
+  (al massimo 8 s).
 - **Riquadri** a rettangolo arrotondato (non ovali) con icona sopra il nome, tre per riga.
   Icona, in ordine: logo incluso nell'app (solo Palinsesto, app dello stesso autore); icona vera
   della versione per telefono se installata (visibilità dichiarata con `<queries>` per i tre
@@ -94,6 +123,20 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
   MAC della TV inserito a mano (non leggibile dalle app da Android 11) e funziona di rado via Wi-Fi.
 
 ### Interfaccia
+- **Play/Pausa (v1.13)**: il tasto della scheda Telecomando usa la stessa fonte di verità dei
+  tasti del Manager, lo stato del player pubblicato dalla TV (`PlaybackState.playing`, che è
+  l'intenzione play/pausa e non lo stato istantaneo del buffer, così il tasto non lampeggia
+  durante le ricariche): Pausa in riproduzione, Riproduci in pausa o a player fermo, con
+  descrizione per l'accessibilità coerente. Il cambio arriva dalla TV qualunque sia l'origine
+  (telefono, Manager, telecomando fisico, TV). Per le altre app lo stato non è noto al telefono
+  (il servizio di sistema non lo comunica): il tasto mostra Riproduci e invia comunque play/pausa.
+- **Gerarchia della scheda (v1.13)**: una sola riga di stato (telecomando di sistema e Manager TV
+  insieme) con accensione a destra; riga «in riproduzione» del player di Manager TV (titolo,
+  stato, tempo; il tocco apre i comandi completi); pad; trasporto con play/pausa più grande e
+  bordato d'accento (distinto dall'OK pieno del pad); volume con livello tra i tasti; app con
+  riscontro di apertura; Sorgente e Impostazioni, usati di rado, in fondo con etichetta. Nessuna
+  funzione rimossa. Controlli di sistema attenuati senza abbinamento con opacità 0,55 (testo
+  attenuato ≥ 3:1 sul fondo).
 - Scheda **Telecomando** come schermata iniziale, barra in basso Telecomando / File manager (il
   player resta raggiungibile dal file manager e dalla mini-barra). All'avvio, se l'ultima scheda
   scelta era il file manager e Manager TV si collega entro 1,5 s, si torna lì, salvo scelta
@@ -127,9 +170,10 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
 - Più TV abbinate contemporaneamente: oggi l'abbinamento è unico.
 - Tastiera del telefono verso i campi di testo delle altre app (IME del protocollo) non gestita.
 - Wake-on-LAN facoltativo per lo standby profondo, con MAC inserito a mano.
-- Palinsesto non dichiara ancora il deep link `palinsesto://open`: finché non lo fa l'apertura
-  passa dal ripiego per pacchetto (4 s dopo), che per un'app non pubblicata sul Play Store
-  potrebbe non funzionare; da verificare sulla TV.
+- Verifica sulla TV dell'apertura di Palinsesto tramite il trampolino, con Manager TV in primo
+  piano, in background e chiusa, e del messaggio con una TV senza Manager TV 1.13.1.
+- Stato play/pausa delle altre app (Netflix, Palinsesto…): non esposto dal servizio di sistema;
+  servirebbe un `MediaSessionManager` lato TV con accesso alle notifiche, non previsto.
 - La documentazione di `docs/` è ancora organizzata per singolo lavoro: da accorpare per
   categoria (questo file è la categoria «controllo della TV dal telefono», in cui far confluire
   pad, volume, apertura remota).

@@ -233,6 +233,7 @@ object ProtocolCodec {
             .put("index", message.index)
             .putOpt("name", message.name)
             .apply { if (message.indices.isNotEmpty()) put("indices", JSONArray(message.indices)) }
+        is ClientMessage.LaunchApp -> JSONObject().put("t", "launch").put("pkg", message.packageName)
     }.toString()
 
     fun decodeClient(text: String): ClientMessage? = try {
@@ -261,6 +262,8 @@ object ProtocolCodec {
             "sync" -> ClientMessage.Sync(o.getBoolean("on"))
             "scroll" -> ClientMessage.Scroll(o.getInt("seq"), o.getInt("index").coerceAtLeast(0))
             "fop" -> decodeFileOp(o)
+            // Solo le app dell'elenco chiuso: un pacchetto qualunque viene scartato qui.
+            "launch" -> o.optString("pkg").takeIf(LaunchableApps::isAllowed)?.let { ClientMessage.LaunchApp(it) }
             else -> null
         }
     } catch (_: JSONException) {

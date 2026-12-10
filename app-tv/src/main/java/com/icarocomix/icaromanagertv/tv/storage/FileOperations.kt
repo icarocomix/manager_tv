@@ -2,6 +2,7 @@ package com.icarocomix.icaromanagertv.tv.storage
 
 import android.content.Context
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.DocumentsContract
 import android.text.format.Formatter
@@ -30,6 +31,34 @@ class FileOperationException(
     cause: Throwable? = null,
     val needsFullAccess: Boolean = false,
 ) : Exception(message, cause)
+
+/**
+ * File aperto per il flusso verso il telefono (v1.14): [length] in byte, -1 se ignota. [skipTo]
+ * porta il flusso al byte indicato usando il canale del descrittore, con lettura a vuoto solo
+ * come ripiego (descrittori non posizionabili di alcuni provider).
+ */
+class StreamFile(val input: FileInputStream, val length: Long) {
+    fun skipTo(offset: Long) {
+        if (offset <= 0) return
+        val positioned = try {
+            input.channel.position(offset)
+            true
+        } catch (_: IOException) {
+            false
+        }
+        if (positioned) return
+        var remaining = offset
+        while (remaining > 0) {
+            val skipped = input.skip(remaining)
+            if (skipped <= 0) {
+                if (input.read() < 0) throw IOException("fine del file prima del byte $offset")
+                remaining--
+            } else {
+                remaining -= skipped
+            }
+        }
+    }
+}
 
 /** Voce degli appunti: il nodo e la cartella da cui proviene (serve agli spostamenti SAF). */
 data class ClipItem(val node: Node, val parent: Node?)
@@ -130,6 +159,28 @@ class FileOperations(private val context: Context, private val storage: StorageR
         when (val ref = node.ref) {
             is NodeRef.Posix -> FileInputStream(ref.file)
             is NodeRef.Saf -> resolver.openInputStream(storage.documentUri(ref)) ?: throw FileNotFoundException(node.name)
+        }
+    } catch (e: IOException) {
+        throw FileOperationException(context.getString(R.string.fop_err_read, node.name), e)
+    } catch (e: SecurityException) {
+        throw FileOperationException(context.getString(R.string.fop_err_read, node.name), e)
+    }
+
+    /**
+     * Apre un file per il flusso verso il telefono (v1.14): flusso posizionabile e lunghezza
+     * reale. La lunghezza la leggo dal descrittore e non dall'elenco: l'elenco può essere vecchio
+     * e un `Content-Length` sbagliato bloccherebbe il player del telefono a fine file.
+     *
+     * SAF: uso `openFileDescriptor` e non `openInputStream`, perché solo il descrittore espone un
+     * canale posizionabile. Così un salto a metà di un film da 20 GB non legge i byte precedenti.
+     */
+    fun openForStream(node: Node): StreamFile = try {
+        when (val ref = node.ref) {
+            is NodeRef.Posix -> StreamFile(FileInputStream(ref.file), ref.file.length())
+            is NodeRef.Saf -> {
+                val pfd = resolver.openFileDescriptor(storage.documentUri(ref), "r") ?: throw FileNotFoundException(node.name)
+                StreamFile(ParcelFileDescriptor.AutoCloseInputStream(pfd), pfd.statSize.takeIf { it >= 0 } ?: node.size)
+            }
         }
     } catch (e: IOException) {
         throw FileOperationException(context.getString(R.string.fop_err_read, node.name), e)

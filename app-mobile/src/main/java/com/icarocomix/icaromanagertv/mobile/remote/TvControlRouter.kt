@@ -11,6 +11,9 @@ interface CompanionPort {
     val connected: Boolean
     val playbackActive: Boolean
 
+    /** La TV collegata sa aprire app per pacchetto (messaggio `launch`, v1.13). */
+    val launchesApps: Boolean get() = false
+
     /** Non bloccante: false se il collegamento non c'è. */
     fun send(message: ClientMessage): Boolean
 }
@@ -56,6 +59,8 @@ class TvControlRouter(
     private val system: SystemPort,
     private val scope: CoroutineScope,
     private val appCheckDelayMs: Long = APP_CHECK_DELAY_MS,
+    /** L'app chiesta non risulta in primo piano dopo tutti i tentativi: la UI lo segnala. */
+    private val onLaunchProblem: (QuickApp) -> Unit = {},
 ) {
 
     fun context(): RoutingContext = RoutingContext(
@@ -63,6 +68,7 @@ class TvControlRouter(
         companionPlaybackActive = companion.playbackActive,
         system = system.availability,
         foregroundApp = system.foregroundApp,
+        companionLaunchesApps = companion.connected && companion.launchesApps,
     )
 
     suspend fun send(command: TvCommand): CommandResult {
@@ -103,9 +109,12 @@ class TvControlRouter(
     }
 
     /**
-     * Apro l'app con il suo link; se dopo qualche secondo la TV riporta in primo piano un'altra
-     * app (link non gestito da quel firmware o da quella versione dell'app) ripiego sull'apertura
-     * per pacchetto. Se la TV non comunica l'app in primo piano non tento il ripiego, per non
+     * Apro l'app con il suo link; se dopo qualche secondo la TV riporta in primo piano un'altra app (link non gestito da quel
+     * firmware o da quella versione dell'app) ripiego sull'apertura per pacchetto. Se anche
+     * questa non porta l'app in primo piano lo segnalo ([onLaunchProblem]): tipicamente app non
+     * installata, oppure installata fuori dal Play Store, che allora non la sa avviare.
+     *
+     * Se la TV non comunica l'app in primo piano non tento ripieghi né segnalo nulla, per non
      * aprire due volte la stessa app. La verifica gira a parte: la UI ha subito l'esito.
      */
     private suspend fun launchApp(app: QuickApp): SendOutcome {
@@ -113,19 +122,26 @@ class TvControlRouter(
         if (outcome != SendOutcome.SENT) return outcome
         scope.launch {
             delay(appCheckDelayMs)
-            val current = system.foregroundApp ?: return@launch
-            if (current != app.packageName) {
-                Log.i(TAG, "${app.name} non in primo piano dopo il link (ora: $current): apro per pacchetto")
-                system.openLink(app.storeLink)
+            if (isInFront(app) != false) return@launch
+            Log.i(TAG, "${app.name} non in primo piano dopo il link (ora: ${system.foregroundApp}): apro per pacchetto")
+            if (system.openLink(app.storeLink) == SendOutcome.SENT) {
+                delay(appCheckDelayMs)
+                if (isInFront(app) != false) return@launch
             }
+            Log.w(TAG, "${app.name} non aperta sulla TV (in primo piano: ${system.foregroundApp})")
+            onLaunchProblem(app)
         }
         return outcome
     }
 
+    /** true/false se la TV comunica l'app in primo piano, null se non la conosce. */
+    private fun isInFront(app: QuickApp): Boolean? = system.foregroundApp?.let { it == app.packageName }
+
     private fun missingReason(command: TvCommand, ctx: RoutingContext): CommandResult.Reason {
         // Nessun canale utilizzabile: se il comando ha bisogno del sistema e manca
         // l'abbinamento lo dico, altrimenti manca il companion.
-        val needsSystem = command.companionMessage == null || !ctx.companionConnected
+        val needsSystem = command.companionMessage == null || !ctx.companionConnected ||
+            (command is TvCommand.LaunchApp && !ctx.companionLaunchesApps)
         return if (needsSystem && ctx.system == SystemAvailability.UNPAIRED) {
             CommandResult.Reason.NOT_PAIRED
         } else {

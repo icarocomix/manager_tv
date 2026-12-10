@@ -15,9 +15,11 @@ import com.icarocomix.icaromanagertv.common.protocol.Protocol
 import com.icarocomix.icaromanagertv.common.protocol.ProtocolCodec
 import com.icarocomix.icaromanagertv.common.protocol.RemoteState
 import com.icarocomix.icaromanagertv.common.protocol.ServerMessage
+import com.icarocomix.icaromanagertv.common.protocol.StreamTicket
 import com.icarocomix.icaromanagertv.common.protocol.TvStatus
 import com.icarocomix.icaromanagertv.mobile.discovery.TvDiscovery
 import com.icarocomix.icaromanagertv.mobile.discovery.TvEndpoint
+import com.icarocomix.icaromanagertv.mobile.watch.KnownTvs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -208,6 +210,46 @@ class RemoteClient(context: Context, private val scope: CoroutineScope) {
         Log.i(TAG, "Log della TV scaricati: ${target.length()} byte")
     }
 
+    /**
+     * Chiede alla TV collegata il gettone per guardare un file sul telefono (v1.14): la voce
+     * [index] dell'elenco [seq], oppure, con [fromTv], il file che la TV sta riproducendo.
+     * Bloccante: va chiamato fuori dal main thread.
+     * @return il gettone con la TV che lo ha emesso
+     * @throws StreamOpenException con il messaggio della TV se la richiesta è rifiutata
+     * @throws IOException se la TV non è collegata o non risponde
+     */
+    fun openStream(fromTv: Boolean, seq: Int = -1, index: Int = -1): Pair<StreamTicket, TvEndpoint> {
+        val tv = (_connection.value as? Connection.Connected)?.tv ?: throw IOException("TV non collegata")
+        val url = HttpUrl.Builder()
+            .scheme("http")
+            .host(tv.host)
+            .port(tv.port)
+            .encodedPath(Protocol.STREAM_OPEN_PATH)
+            .addQueryParameter(Protocol.LOGS_ID_PARAM, tv.id)
+            .apply {
+                if (fromTv) {
+                    addQueryParameter(Protocol.SOURCE_PARAM, Protocol.SOURCE_TV)
+                } else {
+                    addQueryParameter(Protocol.SEQ_PARAM, seq.toString())
+                    addQueryParameter(Protocol.INDEX_PARAM, index.toString())
+                }
+            }
+            .build()
+        val client = http.newBuilder()
+            .readTimeout(STREAM_OPEN_TIMEOUT_S, TimeUnit.SECONDS)
+            .pingInterval(0, TimeUnit.SECONDS)
+            .build()
+        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                // La TV risponde con un testo già pronto per l'utente (in italiano).
+                throw StreamOpenException(body.take(300).ifBlank { "la TV ha risposto ${response.code}" })
+            }
+            val ticket = StreamTicket.decode(body) ?: throw IOException("risposta non valida dalla TV")
+            return ticket to tv
+        }
+    }
+
     // ------------------------------------------------------------------ riconnessione
 
     private suspend fun connectionLoop() {
@@ -343,6 +385,8 @@ class RemoteClient(context: Context, private val scope: CoroutineScope) {
     /** Memorizzo l'ultima TV per ricollegarmi subito al prossimo avvio. */
     private fun remember(tv: TvEndpoint) {
         preferredId = tv.id
+        // Il player del telefono (activity separata) segue così la TV se cambia indirizzo.
+        KnownTvs.update(tv)
         prefs.edit()
             .putString(KEY_LAST_ID, tv.id)
             .putString(KEY_LAST_NAME, tv.name)
@@ -398,8 +442,14 @@ class RemoteClient(context: Context, private val scope: CoroutineScope) {
         const val SEARCH_POLL_MS = 3_000L
         const val FATAL_RETRY_MS = 30_000L
         const val LOGS_TIMEOUT_S = 60L
+
+        /** Apertura di un flusso: la TV legge al più una riga di SQLite, basta poco. */
+        const val STREAM_OPEN_TIMEOUT_S = 10L
     }
 }
 
 /** La TV non espone i log: ha un'app precedente alla v1.3. */
+/** Visione sul telefono rifiutata dalla TV, con il motivo già pronto per l'utente. */
+class StreamOpenException(message: String) : IOException(message)
+
 class TvLogsUnsupportedException : IOException("la TV ha una versione dell'app senza esportazione dei log")

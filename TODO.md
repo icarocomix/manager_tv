@@ -280,8 +280,7 @@ Implementazione, test (`:common` 38/38, `:app-mobile` 14/14) e `distApk` complet
 ## Fase 18 — Riquadri delle app con icone, Palinsesto (v1.11.0): aperti
 Riquadri arrotondati con icone e Palinsesto al posto di YouTube completati (test `:app-mobile`
 15/15, `distApk` OK).
-- [ ] Deep link `palinsesto://open` nel progetto tubo (in attesa di conferma: progetto esterno)
-- [ ] Verifica sulla TV dell'apertura di Palinsesto e delle icone nei riquadri
+- [ ] Verifica sulla TV delle icone nei riquadri (apertura di Palinsesto: fase 20)
 
 ## Fase 19 — Selezione multipla e installazione APK (v1.12.0): verifiche aperte sull'hardware
 Implementazione, test (`:common` 40/40, `:app-mobile` 15/15) e `distApk` completati; decisioni in
@@ -290,3 +289,29 @@ Implementazione, test (`:common` 40/40, `:app-mobile` 15/15) e `distApk` complet
 - [ ] Selezione multipla: copia/taglia/incolla, eliminazione con annullamento, Seleziona tutto con filtro
 - [ ] Scaricamento di più file in una cartella del telefono
 - [ ] APK dal telefono: permesso «Installa app sconosciute», conferma in primo piano con app in background, esito su telefono
+
+## Fase 20 — Buffering 4K, Play/Pausa sul Telecomando, avvio Palinsesto, UI più semplice (v1.13.1): verifiche aperte sull'hardware
+Implementazione, test (`:common` 45/45, `:app-mobile` 18/18) e `distApk` 1.13.1 completati;
+decisioni in `docs/player-integrato-playlist-resume.md` (buffering) e `docs/telecomando-generale.md`.
+- [ ] Aggiornare **entrambe** le app alla 1.13.1 (Palinsesto richiede Manager TV 1.13.1 sulla TV)
+- [ ] File 4K > 20 GB da USB: buffer nei log, stalli prima/dopo, salti, ripresa dopo un ripristino
+- [ ] Palinsesto dal Telecomando: Manager TV in primo piano, in background, chiusa; telefono non abbinato
+- [ ] Play/Pausa del Telecomando: da telefono, Manager, telecomando fisico, fine playlist
+- [ ] Scheda Telecomando su telefono da 360 dp: righe del trasporto e del volume senza tagli
+
+## Fase 21 — Visione contemporanea sul telefono (v1.14.0): verifiche aperte sull'hardware
+Implementazione, test (`:common` 54/54, `:app-tv` 8/8, `:app-mobile` 28/28) e `distApk` 1.14.0
+completati; decisioni in `docs/visione-sul-telefono.md`.
+- [ ] Aggiornare **entrambe** le app alla 1.14.0 (la visione sul telefono richiede la TV 1.14)
+- [ ] Aggancio dal player della TV, chiusura sul telefono con TV che continua, Stop sulla TV con telefono che continua
+- [ ] Finestrella (PiP) su Android 8–11 e 12+, avvio di un altro file sulla TV con il telefono in finestrella
+- [ ] Wi-Fi interrotto durante la visione (ripresa dal punto raggiunto), disco scollegato, codec non supportati
+- [ ] Stalli sulla TV con due letture contemporanee di un 4K da USB
+
+## Fase 22 — Visione sul telefono sincronizzata con la TV (v1.15.0): verifiche aperte sull'hardware
+Implementazione, test (`:common` 59/59, `:app-tv` 8/8, `:app-mobile` 38/38) e `distApk` 1.15.0
+completati; decisioni in `docs/visione-sul-telefono.md`.
+- [ ] Aggiornare **entrambe** le app alla 1.15.0 (la sincronizzazione richiede la TV 1.15)
+- [ ] «Guarda anche sul telefono»: stesso punto, allineamento in pochi secondi, chiusura del telefono con TV al punto giusto
+- [ ] Pausa/salto/velocità sulla TV seguiti dal telefono; pausa e salto dal telefono eseguiti sulla TV; passaggio al file successivo
+- [ ] Stop sulla TV con telefono che prosegue da solo; telefono in finestrella e uscita/ritorno dal background

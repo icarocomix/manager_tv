@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.icarocomix.icaromanagertv.common.protocol.AppVersions
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.mobile.R
 import com.icarocomix.icaromanagertv.mobile.client.Connection
@@ -18,6 +19,7 @@ import com.icarocomix.icaromanagertv.mobile.launch.PairingStore
 import com.icarocomix.icaromanagertv.mobile.launch.TvStarter
 import com.icarocomix.icaromanagertv.mobile.remote.CommandResult
 import com.icarocomix.icaromanagertv.mobile.remote.CompanionPort
+import com.icarocomix.icaromanagertv.mobile.remote.QuickApp
 import com.icarocomix.icaromanagertv.mobile.remote.RoutingPolicy
 import com.icarocomix.icaromanagertv.mobile.remote.SendOutcome
 import com.icarocomix.icaromanagertv.mobile.remote.SystemAvailability
@@ -35,8 +37,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Possiede il [RemoteClient] (companion) e la sessione del telecomando di sistema: sopravvive
@@ -62,6 +66,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val companionPort = object : CompanionPort {
         override val connected: Boolean get() = client.connection.value is Connection.Connected
         override val playbackActive: Boolean get() = client.playback.value.active
+        override val launchesApps: Boolean
+            get() = (client.connection.value as? Connection.Connected)
+                ?.let { AppVersions.atLeast(it.serverVersion, AppVersions.APP_LAUNCH) } == true
         override fun send(message: ClientMessage): Boolean = client.send(message)
     }
 
@@ -78,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Instradamento dei comandi tra companion e servizio di sistema (vedi [RoutingPolicy]). */
-    private val router = TvControlRouter(companionPort, systemPort, viewModelScope)
+    private val router = TvControlRouter(companionPort, systemPort, viewModelScope, onLaunchProblem = ::onLaunchProblem)
     private var lastFailureText: String? = null
     private var lastFailureAt = 0L
     private var stopJob: Job? = null
@@ -93,6 +100,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Esiti da mostrare all'utente; sopravvivono alla ricreazione dell'activity. */
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _launching = MutableStateFlow<QuickApp?>(null)
+
+    /**
+     * App di cui è in corso l'apertura sulla TV (riscontro sotto i riquadri): resta finché la TV
+     * non la riporta in primo piano, oppure per [LAUNCH_FEEDBACK_MS] se la TV non lo comunica.
+     */
+    val launching: StateFlow<QuickApp?> = _launching.asStateFlow()
+    private var launchJob: Job? = null
 
     init {
         // L'app TV ha appena risposto: la TV è sicuramente accesa e in rete, quindi sollecito
@@ -126,10 +142,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * raffica di tasti senza TV non produce una raffica di avvisi).
      */
     fun command(command: TvCommand) {
+        if (command is TvCommand.LaunchApp) {
+            launchApp(command)
+            return
+        }
         viewModelScope.launch {
             val result = router.send(command)
             if (result is CommandResult.NotSent) reportFailure(result.reason)
         }
+    }
+
+    /**
+     * Apertura di un'app con riscontro visibile: «Apertura di …» finché la TV non la mostra in
+     * primo piano. Un comando non consegnato chiude subito il riscontro con il motivo; un'app
+     * che non compare viene segnalata dal router ([onLaunchProblem]) o, se l'ha aperta Manager
+     * TV, dal toast della TV inoltrato al telefono.
+     */
+    private fun launchApp(command: TvCommand.LaunchApp) {
+        launchJob?.cancel()
+        _launching.value = command.app
+        launchJob = viewModelScope.launch {
+            val result = router.send(command)
+            if (result is CommandResult.NotSent) {
+                _launching.value = null
+                reportFailure(result.reason)
+                return@launch
+            }
+            withTimeoutOrNull(LAUNCH_FEEDBACK_MS) {
+                systemRemote.status.first { it.foregroundApp == command.app.packageName }
+            }
+            if (_launching.value == command.app) _launching.value = null
+        }
+    }
+
+    private fun onLaunchProblem(app: QuickApp) {
+        val res = getApplication<Application>()
+        if (_launching.value == app) _launching.value = null
+        _messages.tryEmit(res.getString(R.string.remote_app_not_opened, res.getString(app.label)))
     }
 
     /** Il volume si può comandare da qui (per i tasti fisici del telefono sulla schermata Telecomando). */
@@ -185,5 +234,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val TAG = "MainViewModel"
         const val BACKGROUND_GRACE_MS = 30_000L
         const val FAILURE_REPEAT_MS = 4_000L
+        const val LAUNCH_FEEDBACK_MS = 8_000L
     }
 }

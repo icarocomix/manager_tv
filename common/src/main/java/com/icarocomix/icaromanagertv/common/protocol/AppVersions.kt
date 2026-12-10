@@ -10,6 +10,15 @@ object AppVersions {
     /** Copia, taglio ed eliminazione di più voci insieme. */
     const val MULTI_FILE_OPS = "1.12.0"
 
+    /** Apertura di un'app per pacchetto tramite Manager TV (messaggio `launch`). */
+    const val APP_LAUNCH = "1.13.0"
+
+    /** Visione sul telefono con flusso HTTP dal disco della TV, indipendente dal player della TV. */
+    const val PHONE_VIEWING = "1.14.0"
+
+    /** Visione sul telefono sincronizzata con il player della TV (stato e comandi via HTTP). */
+    const val PHONE_SYNC = "1.15.0"
+
     /**
      * true se [version] (es. "1.12.0", anche con suffissi come "1.12.0-debug") è almeno
      * [minimum]. Una versione illeggibile vale come precedente: meglio un avviso in più che un

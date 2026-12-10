@@ -90,6 +90,56 @@ object Protocol {
     /** Nome del file caricato con [UPLOAD_PATH]. */
     const val NAME_PARAM = "name"
 
+    /**
+     * Apertura di un flusso per la visione sul telefono (v1.14): GET con [LOGS_ID_PARAM] e, in
+     * alternativa, [SEQ_PARAM] + [INDEX_PARAM] (voce dell'elenco mostrato al telefono) oppure
+     * [SOURCE_PARAM] = [SOURCE_TV] (file in riproduzione sulla TV in questo momento). Risposta
+     * JSON [StreamTicket] destinata solo a chi la chiede: il gettone identifica il file e resta
+     * valido anche se la TV cambia elenco, file o chiude il proprio player.
+     */
+    const val STREAM_OPEN_PATH = "/api/stream/open"
+
+    /**
+     * Flusso del file del gettone [TOKEN_PARAM] (v1.14): GET con [LOGS_ID_PARAM], richieste
+     * `Range` a intervallo singolo (206), 416 per intervalli fuori dal file, 410 per gettoni
+     * scaduti o file non più leggibile.
+     */
+    const val STREAM_PATH = "/api/stream"
+
+    /** Gettone di flusso emesso da [STREAM_OPEN_PATH]. */
+    const val TOKEN_PARAM = "t"
+
+    /** Origine del file per [STREAM_OPEN_PATH] quando non si indica una voce dell'elenco. */
+    const val SOURCE_PARAM = "src"
+
+    /** Valore di [SOURCE_PARAM]: il file che la TV sta riproducendo. */
+    const val SOURCE_TV = "tv"
+
+    /**
+     * Stato del player della TV per la visione sincronizzata (v1.15): GET con [LOGS_ID_PARAM],
+     * risposta JSON `SyncSnapshot` (file attuale con il suo gettone, posizione estrapolata
+     * all'istante della risposta, riproduzione, velocità). Il telefono la interroga a intervalli
+     * brevi e misura il tempo di andata e ritorno per compensare la latenza.
+     */
+    const val STREAM_SYNC_PATH = "/api/stream/sync"
+
+    /**
+     * Comando della visione sincronizzata al player della TV (v1.15): POST senza corpo con
+     * [LOGS_ID_PARAM], [TOKEN_PARAM] (file su cui agisce il telefono: se la TV è passata a un
+     * altro file risponde 409 e non esegue), [COMMAND_PARAM] e, per il salto, [POSITION_PARAM].
+     */
+    const val STREAM_CONTROL_PATH = "/api/stream/control"
+
+    /** Comando per [STREAM_CONTROL_PATH]: [CMD_PLAY], [CMD_PAUSE] o [CMD_SEEK]. */
+    const val COMMAND_PARAM = "cmd"
+
+    /** Posizione in millisecondi per [CMD_SEEK]. */
+    const val POSITION_PARAM = "pos"
+
+    const val CMD_PLAY = "play"
+    const val CMD_PAUSE = "pause"
+    const val CMD_SEEK = "seek"
+
     /** Limite di risultati della ricerca ricorsiva: oltre, la lista diventa inutilizzabile. */
     const val MAX_SEARCH_RESULTS = 1_000
 
@@ -102,6 +152,18 @@ object Protocol {
      * o non è in esecuzione (TV appena riaccesa).
      */
     const val TV_APP_LINK = "icaromanagertv://open"
+
+    /**
+     * Apertura di un'app della TV attraverso Manager TV (v1.13): il servizio di sistema apre
+     * questo link, un'activity invisibile di Manager TV, già in primo piano e quindi libera di
+     * avviare altre activity, apre l'app [APP_LAUNCH_PARAM] dal launcher e si chiude. Serve alle
+     * app che non dichiarano un proprio link (Palinsesto): `market://launch` non le avvia se
+     * sono installate fuori dal Play Store.
+     */
+    const val APP_LAUNCH_LINK = "icaromanagertv://launch"
+    const val APP_LAUNCH_PARAM = "pkg"
+
+    fun appLaunchLink(packageName: String): String = "$APP_LAUNCH_LINK?$APP_LAUNCH_PARAM=$packageName"
 
     /** Ripiego per lo stesso scopo: apertura dell'app tramite il Play Store della TV. */
     const val TV_STORE_LINK = "market://launch?id=$TV_PACKAGE"

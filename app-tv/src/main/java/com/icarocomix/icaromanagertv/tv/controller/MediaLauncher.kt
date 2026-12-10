@@ -58,6 +58,43 @@ class MediaLauncher(private val context: Context, private val storage: StorageRe
     }
 
     /**
+     * Apre l'app [packageName] dal suo launcher, come farebbe la riga delle app della TV. Strada
+     * affidabile anche per le app installate fuori dal Play Store (Palinsesto), che il servizio
+     * di sistema sa aprire solo con un deep link dichiarato o passando dallo Store.
+     *
+     * Il pacchetto deve essere già validato da chi chiama ([com.icarocomix.icaromanagertv.common.protocol.LaunchableApps])
+     * e dichiarato nelle `<queries>` del manifest, altrimenti da Android 11 risulta non installato.
+     * [fromForeground]: chiamata da un'activity in primo piano, l'avvio non può essere bloccato.
+     */
+    fun launchApp(packageName: String, fromForeground: Boolean = false): Result {
+        val pm = context.packageManager
+        // Prima l'activity per la TV (LEANBACK_LAUNCHER), poi quella del launcher normale: alcune
+        // app installate a mano dichiarano solo la seconda.
+        val intent = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName)
+        if (intent == null) {
+            Log.w(TAG, "App $packageName non installata o senza activity di avvio")
+            return Result(false, context.getString(R.string.error_app_not_installed, packageName))
+        }
+        val label = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        } catch (_: Exception) {
+            packageName
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        return try {
+            context.startActivity(intent)
+            Log.i(TAG, "Avvio di $label ($packageName) richiesto dal telefono")
+            Result(true, if (fromForeground) null else backgroundWarning())
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Activity di avvio di $packageName non trovata", e)
+            Result(false, context.getString(R.string.error_app_launch, label))
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Avvio di $packageName negato", e)
+            Result(false, context.getString(R.string.error_app_launch, label))
+        }
+    }
+
+    /**
      * Da Android 10 un'app in background non può avviare activity (il sistema scarta l'avvio
      * senza eccezioni) a meno che abbia il permesso di sovrapposizione. Se siamo in quel caso
      * lo segnalo, così l'utente sa perché il player non è comparso.

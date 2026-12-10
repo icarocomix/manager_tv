@@ -42,6 +42,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Visione sul telefono (v1.14): task proprio, così il Picture-in-Picture lascia libera
+             la schermata principale per comandare la TV; rotazione senza ricreare il player. -->
+        <activity
+            android:name=".watch.PhonePlayerActivity"
+            android:autoRemoveFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity="com.icarocomix.icaromanagertv.mobile.watch"
+            android:theme="@style/Theme.IcaroManager" />
+
         <service
             android:name=".transfer.TransferService"
             android:exported="false"

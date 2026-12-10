@@ -1,9 +1,11 @@
 package com.icarocomix.icaromanagertv.tv.playback
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.annotation.OptIn
@@ -13,12 +15,18 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.util.EventLogger
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
 import com.icarocomix.icaromanagertv.common.protocol.PlaybackState
@@ -114,7 +122,83 @@ class PlaybackController(
     private var uiVisible = false
     private var playWhenVisible = false
 
+    /** Ripristini automatici dopo errori recuperabili, contati in una finestra mobile. */
+    private var recoveryAttempts = 0
+    private var lastRecoveryAt = 0L
+    private var recoveryJob: Job? = null
+
+    /** Inizio dello stallo in corso (buffer vuoto durante la riproduzione), 0 se nessuno. */
+    private var rebufferSince = 0L
+
     // ------------------------------------------------------------------ API pubblica
+
+    /**
+     * File in riproduzione sulla TV con posizione e durata, per i thread del server HTTP che
+     * agganciano la visione del telefono (v1.14). È una copia in sola lettura aggiornata a ogni
+     * pubblicazione dello stato (almeno una volta al secondo): il telefono non tocca il player.
+     */
+    data class NowPlaying(
+        val node: Node,
+        val positionMs: Long,
+        val durationMs: Long,
+        /** Intenzione di riproduzione (play/pausa), come `PlaybackState.playing`. */
+        val playing: Boolean = false,
+        /** Posizione in avanzamento: in riproduzione effettiva, non in caricamento (v1.15). */
+        val advancing: Boolean = false,
+        /** Velocità di riproduzione del player (v1.15). */
+        val speed: Float = 1f,
+        /** Istante della lettura, `SystemClock.elapsedRealtime()` (v1.15). */
+        val capturedAtMs: Long = 0,
+    ) {
+        /**
+         * Posizione all'istante [nowMs] (stesso orologio di [capturedAtMs]): la copia è aggiornata
+         * una volta al secondo, quindi la estrapolo finché il player avanza. Così la visione
+         * sincronizzata del telefono non eredita fino a un secondo di ritardo dalla copia.
+         */
+        fun positionAt(nowMs: Long): Long {
+            if (!advancing) return positionMs
+            val elapsed = (nowMs - capturedAtMs).coerceIn(0, MAX_EXTRAPOLATION_MS)
+            val pos = positionMs + (elapsed * speed).toLong()
+            return if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
+        }
+    }
+
+    @Volatile private var nowPlayingSnapshot: NowPlaying? = null
+
+    fun nowPlaying(): NowPlaying? = nowPlayingSnapshot
+
+    /**
+     * Comando della visione sincronizzata del telefono (v1.15), già convalidato dal server:
+     * play/pausa espliciti (non l'alternanza, che con due schermi in ritardo l'uno sull'altro
+     * produrrebbe l'effetto opposto) e salto assoluto. Agisce sul file solo se è ancora [node]:
+     * se nel frattempo la TV è passata a un altro file il comando è superato e lo scarto.
+     */
+    fun syncCommand(node: Node, play: Boolean?, seekMs: Long?) {
+        onMain {
+            val p = _player.value ?: return@onMain
+            val current = playlist.getOrNull(p.currentMediaItemIndex)
+            if (current == null || ProgressStore.keyOf(current) != ProgressStore.keyOf(node)) {
+                Log.i(TAG, "Comando sincronizzato scartato: la TV riproduce un altro file")
+                return@onMain
+            }
+            seekMs?.let { seekTo(it) }
+            when (play) {
+                true -> if (!p.playWhenReady || resumeFromMs >= 0) {
+                    if (resumeFromMs >= 0) {
+                        answerResume(fromSaved = true)
+                    } else {
+                        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+                        startOrDefer(p)
+                    }
+                }
+                false -> if (p.playWhenReady) {
+                    p.pause()
+                    publish()
+                }
+                null -> Unit
+            }
+        }
+    }
 
     /** Avvia [items] dalla posizione [startIndex], sostituendo l'eventuale riproduzione in corso. */
     fun play(items: List<Node>, startIndex: Int) {
@@ -174,6 +258,10 @@ class PlaybackController(
         Log.i(TAG, "Avvio playlist: ${items.size} file, dal n. ${startIndex + 1} «${items[startIndex].name}»")
         saveCurrent()
         resumeCheckPending = true
+        // Nuova playlist: i tentativi di ripristino del file precedente non contano più.
+        recoveryJob?.cancel()
+        recoveryAttempts = 0
+        rebufferSince = 0
         val p = ensurePlayer()
         playlist = items
         view = TvView.FULLSCREEN
@@ -196,7 +284,8 @@ class PlaybackController(
         // Fallback del decoder: se il decoder hardware preferito non si inizializza (frequente
         // sulle TV con profili HEVC/VP9 limitati) ExoPlayer prova il successivo.
         val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(app, renderers)
+        val p = ExoPlayer.Builder(app, renderers, mediaSourceFactory())
+            .setLoadControl(loadControl())
             .setSeekBackIncrementMs(REWIND_MS)
             .setSeekForwardIncrementMs(FORWARD_MS)
             .setAudioAttributes(
@@ -218,6 +307,53 @@ class PlaybackController(
         session = createSession(p)
         Log.i(TAG, "Player creato")
         return p
+    }
+
+    /**
+     * Buffer per file locali molto pesanti (remux 4K, 60–100 Mbit/s, oltre 20 GB).
+     *
+     * Media3 1.10 tratta `file://` e `content://` come riproduzione locale e usa valori pensati
+     * per file leggeri: buffer video di circa 19,6 MB (1,5–3 s di un remux 4K), minimo 1 s e
+     * ripartenza dopo uno stallo con 1 s in memoria. Basta un rallentamento del disco USB (ripresa
+     * dal risparmio energetico, frammentazione su exFAT/NTFS, lettura concorrente di una copia) per
+     * svuotarlo, e la ripartenza con così poco margine produce stalli a raffica.
+     *
+     * Dimensiono quindi il buffer sulla memoria che la VM concede davvero all'app (i campioni
+     * stanno nell'heap Java): una quota di [Runtime.maxMemory], entro limiti fissi, più bassa
+     * sulle TV dichiarate «low RAM». La soglia di byte prevale sulla durata (niente
+     * OutOfMemoryError con bitrate estremi); le durate contano per i file a bitrate normale.
+     */
+    private fun loadControl(): LoadControl {
+        val heap = Runtime.getRuntime().maxMemory()
+        val lowRam = (app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        val share = if (lowRam) BUFFER_HEAP_SHARE_LOW_RAM else BUFFER_HEAP_SHARE
+        val targetBytes = (heap * share).toLong().coerceIn(MIN_BUFFER_BYTES.toLong(), MAX_BUFFER_BYTES.toLong()).toInt()
+        Log.i(TAG, "Buffer del player: ${targetBytes / MB} MB (heap ${heap / MB} MB${if (lowRam) ", low RAM" else ""})")
+        return DefaultLoadControl.Builder()
+            .setTargetBufferBytes(targetBytes)
+            .setBufferDurationsMsForLocalPlayback(
+                LOCAL_MIN_BUFFER_MS,
+                LOCAL_MAX_BUFFER_MS,
+                LOCAL_BUFFER_FOR_PLAYBACK_MS,
+                LOCAL_BUFFER_AFTER_REBUFFER_MS,
+            )
+            .setPrioritizeTimeOverSizeThresholdsForLocalPlayback(false)
+            .build()
+    }
+
+    /**
+     * Sorgente dei file con estrattori e tentativi adatti ai file grandi:
+     * - ricerca a bitrate costante per i file senza indice (salto possibile invece che negato);
+     * - ricerca dei timestamp TS più ampia: con 80–100 Mbit/s la finestra predefinita (~110 KB,
+     *   pochi millisecondi di flusso) può non contenere alcun PCR, e durata e salti falliscono;
+     * - più tentativi di lettura prima di arrendersi a un errore di I/O transitorio del disco.
+     */
+    private fun mediaSourceFactory(): DefaultMediaSourceFactory {
+        val extractors = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setTsExtractorTimestampSearchBytes(TS_TIMESTAMP_SEARCH_BYTES)
+        return DefaultMediaSourceFactory(app, extractors)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(LOAD_RETRY_COUNT))
     }
 
     /**
@@ -419,6 +555,9 @@ class PlaybackController(
         itemToken++
         tickJob?.cancel()
         tickJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        rebufferSince = 0
         p.removeListener(listener)
         // Prima la sessione, poi il player che le fa da base.
         session?.release()
@@ -474,6 +613,7 @@ class PlaybackController(
                 close()
                 return
             }
+            trackRebuffer(playbackState)
             publish()
         }
 
@@ -487,6 +627,10 @@ class PlaybackController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
+
+        // Velocità cambiata dal pannello delle impostazioni: la visione sincronizzata del
+        // telefono la segue alla prossima interrogazione invece che al tick successivo.
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) = publish()
 
         override fun onTracksChanged(tracks: Tracks) {
             // Disponibilità dei sottotitoli per il pulsante del telefono: cambia con le tracce.
@@ -507,9 +651,69 @@ class PlaybackController(
             Log.w(TAG, "Errore di riproduzione (${error.errorCodeName})", error)
             if (error.errorCode in UNSUPPORTED_ERRORS) {
                 handOffToExternal(R.string.player_format_unsupported)
+            } else if (error.errorCode in RECOVERABLE_ERRORS && recover(error)) {
+                // Ripristino avviato: file, playlist, posizione e play/pausa restano quelli di prima.
+                publish()
             } else {
                 onToast(app.getString(R.string.player_error, error.errorCodeName))
                 close()
+            }
+        }
+    }
+
+    /**
+     * Errore transitorio (lettura dal disco fallita, timeout, player «bloccato in buffering» per
+     * un disco troppo lento, risorse del decoder riprese dal sistema): invece di chiudere il
+     * player, e perdere file, playlist e posizione, lo ripreparo sullo stesso punto dopo una
+     * breve attesa crescente. Il player conserva playlist e playWhenReady anche dopo l'errore,
+     * quindi basta riposizionarlo e chiamare prepare(). Oltre [MAX_RECOVERIES] tentativi nella
+     * finestra [RECOVERY_WINDOW_MS] il problema non è transitorio: false, chiude chi chiama.
+     */
+    private fun recover(error: PlaybackException): Boolean {
+        val p = _player.value ?: return false
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRecoveryAt > RECOVERY_WINDOW_MS) recoveryAttempts = 0
+        if (recoveryAttempts >= MAX_RECOVERIES) {
+            Log.w(TAG, "Ripristino non riuscito dopo $recoveryAttempts tentativi: chiudo il player")
+            return false
+        }
+        recoveryAttempts++
+        lastRecoveryAt = now
+        rebufferSince = 0
+        val index = p.currentMediaItemIndex
+        // Ultima posizione nota del file corrente: quella del player dopo un errore può essere
+        // già azzerata da alcune sorgenti.
+        val position = if (index == trackedIndex && trackedPositionMs > 0) trackedPositionMs else p.currentPosition.coerceAtLeast(0)
+        val token = itemToken
+        Log.w(TAG, "Errore recuperabile (${error.errorCodeName}): ripristino n. $recoveryAttempts dal file n. ${index + 1} a ${position} ms")
+        if (recoveryAttempts == 1) onToast(app.getString(R.string.player_recovering))
+        recoveryJob?.cancel()
+        recoveryJob = scope.launch(Dispatchers.Main.immediate) {
+            delay(RECOVERY_DELAY_MS * recoveryAttempts)
+            val current = _player.value ?: return@launch
+            // Nel frattempo l'utente ha chiuso o cambiato file: il ripristino non serve più.
+            if (current !== p || token != itemToken) return@launch
+            current.seekTo(index, position)
+            current.prepare()
+            publish()
+        }
+        return true
+    }
+
+    /**
+     * Misura gli stalli durante la riproduzione (buffer svuotato a player avviato) e li scrive nei
+     * log esportabili: durata e frequenza dicono se il limite è il disco, la rete o il decoder.
+     */
+    private fun trackRebuffer(playbackState: Int) {
+        val p = _player.value ?: return
+        when {
+            playbackState == Player.STATE_BUFFERING && p.playWhenReady && rebufferSince == 0L && p.currentPosition > 0 -> {
+                rebufferSince = SystemClock.elapsedRealtime()
+                Log.i(TAG, "Stallo del buffer a ${p.currentPosition} ms (caricato fino a ${p.bufferedPosition} ms)")
+            }
+            playbackState == Player.STATE_READY && rebufferSince != 0L -> {
+                Log.i(TAG, "Ripresa dopo ${SystemClock.elapsedRealtime() - rebufferSince} ms di stallo")
+                rebufferSince = 0
             }
         }
     }
@@ -568,20 +772,34 @@ class PlaybackController(
         // Il volume viaggia anche a riposo: costa una lettura e tiene il telefono allineato.
         val audio = volume.snapshot()
         if (p == null) {
+            nowPlayingSnapshot = null
             _state.value = PlaybackState(autoplay = autoplay, volume = audio.level, volumeMax = audio.max, muted = audio.muted)
             return
         }
         val index = p.currentMediaItemIndex
         val node = playlist.getOrNull(index)
+        val durationMs = if (p.duration == C.TIME_UNSET) -1 else p.duration
+        val intent = (p.playWhenReady || playWhenVisible) && resumeFromMs < 0
+        nowPlayingSnapshot = node?.let {
+            NowPlaying(
+                node = it,
+                positionMs = p.currentPosition.coerceAtLeast(0),
+                durationMs = durationMs,
+                playing = intent,
+                advancing = p.isPlaying,
+                speed = p.playbackParameters.speed,
+                capturedAtMs = SystemClock.elapsedRealtime(),
+            )
+        }
         _state.value = PlaybackState(
             active = true,
             title = node?.name,
             kind = node?.kind ?: _state.value.kind,
             positionMs = p.currentPosition.coerceAtLeast(0),
-            durationMs = if (p.duration == C.TIME_UNSET) -1 else p.duration,
+            durationMs = durationMs,
             // "playing" è l'intenzione (play/pausa), non lo stato istantaneo del buffer: il
             // pulsante del telefono non deve lampeggiare a ogni ricarica.
-            playing = (p.playWhenReady || playWhenVisible) && resumeFromMs < 0,
+            playing = intent,
             buffering = p.playbackState == Player.STATE_BUFFERING,
             index = index,
             count = playlist.size,
@@ -634,11 +852,47 @@ class PlaybackController(
         private const val PREFS = "playback"
         private const val KEY_AUTOPLAY = "autoplay"
         private const val TICK_MS = 1_000L
+
+        /** Oltre questo intervallo la copia è ferma per un motivo: non la estrapolo oltre. */
+        private const val MAX_EXTRAPOLATION_MS = 3_000L
         private const val SAVE_INTERVAL_MS = 5_000L
         private const val REWIND_MS = 10_000L
         private const val FORWARD_MS = 30_000L
         private const val END_JUMP_MS = 5_000L
         const val RESUME_TIMEOUT_MS = 15_000L
+
+        // ---- Buffer per file locali grandi (vedi loadControl()).
+        private const val MB = 1024 * 1024
+        private const val BUFFER_HEAP_SHARE = 0.35
+        private const val BUFFER_HEAP_SHARE_LOW_RAM = 0.20
+        private const val MIN_BUFFER_BYTES = 32 * MB
+        private const val MAX_BUFFER_BYTES = 256 * MB
+        private const val LOCAL_MIN_BUFFER_MS = 20_000
+        private const val LOCAL_MAX_BUFFER_MS = 60_000
+        private const val LOCAL_BUFFER_FOR_PLAYBACK_MS = 2_500
+        private const val LOCAL_BUFFER_AFTER_REBUFFER_MS = 5_000
+
+        /** ~1,3 MB: a 100 Mbit/s copre circa 100 ms di flusso, l'intervallo massimo tra due PCR. */
+        private const val TS_TIMESTAMP_SEARCH_BYTES = 7_000 * 188
+        private const val LOAD_RETRY_COUNT = 6
+
+        // ---- Ripristino dopo errori recuperabili (vedi recover()).
+        private const val MAX_RECOVERIES = 3
+        private const val RECOVERY_WINDOW_MS = 120_000L
+        private const val RECOVERY_DELAY_MS = 1_000L
+
+        /**
+         * Errori transitori: I/O del disco, timeout, «bloccato in buffering» (ExoPlayer lo segnala
+         * come errore non specificato), decoder o uscita audio sottratti dal sistema.
+         */
+        private val RECOVERABLE_ERRORS = setOf(
+            PlaybackException.ERROR_CODE_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        )
 
         /** Errori che indicano un formato o un codec non gestibile dal player integrato. */
         private val UNSUPPORTED_ERRORS = setOf(

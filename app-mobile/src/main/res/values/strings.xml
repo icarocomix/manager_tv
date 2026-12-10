@@ -151,7 +151,8 @@
     <string name="remote_volume_up">Alza il volume</string>
     <string name="remote_volume_down">Abbassa il volume</string>
     <string name="remote_mute">Muto</string>
-    <string name="remote_play_pause">Play / pausa</string>
+    <string name="remote_play">Riproduci</string>
+    <string name="remote_pause">Pausa</string>
     <string name="remote_rewind">Indietro veloce</string>
     <string name="remote_forward">Avanti veloce</string>
     <string name="remote_previous">Precedente</string>
@@ -162,8 +163,8 @@
     <string name="app_prime_video">Prime Video</string>
     <string name="app_palinsesto">Palinsesto</string>
     <string name="app_manager_tv">Manager TV</string>
-    <string name="remote_volume_value">Volume %1$d / %2$d</string>
-    <string name="remote_volume_muted">Volume: muto</string>
+    <string name="remote_volume_value">%1$d / %2$d</string>
+    <string name="remote_volume_muted">Muto</string>
     <string name="remote_state_not_paired">Telecomando generale non abbinato: senza abbinamento i tasti funzionano solo con Manager TV aperta sulla TV.</string>
     <string name="remote_state_stopped">Telecomando di %1$s in pausa</string>
     <string name="remote_state_connecting">Collegamento al telecomando di %1$s…</string>
@@ -172,7 +173,15 @@
     <string name="remote_state_waiting">%1$s non risponde (spenta o in standby profondo?): nuovo tentativo tra %2$d s</string>
     <string name="remote_state_refused">%1$s: servizio di controllo remoto non ancora attivo, nuovo tentativo tra %2$d s</string>
     <string name="remote_state_needs_pairing">%1$s non riconosce più il telefono: abbinala di nuovo</string>
-    <string name="remote_state_companion">Manager TV collegata (%1$s)</string>
+    <string name="remote_state_with_manager">%1$s · Manager TV attiva</string>
+    <string name="remote_state_manager_only">Manager TV collegata a %1$s</string>
+    <string name="remote_now_open">Apri i comandi del player</string>
+    <string name="remote_now_playing">In riproduzione · %1$s</string>
+    <string name="remote_now_paused">In pausa · %1$s</string>
+    <string name="remote_now_buffering">Caricamento… · %1$s</string>
+    <string name="remote_now_resume">In attesa: riprendere o ricominciare?</string>
+    <string name="remote_app_launching">Apertura di %1$s sulla TV…</string>
+    <string name="remote_app_not_opened">%1$s non si è aperta sulla TV. Verifica che sia installata sulla TV e che Manager TV sulla TV sia aggiornata (almeno 1.13).</string>
     <string name="remote_not_paired">Per comandare la TV anche senza Manager TV abbina il telefono con «Abbina» nella schermata Telecomando.</string>
     <string name="remote_needs_pairing">La TV non riconosce più il telefono: rifai l\'abbinamento.</string>
     <string name="remote_unreachable">La TV non risponde. Se è in standby profondo, attiva sulla TV «Rete in standby» o «Accensione remota» (il nome dipende dal modello).</string>
@@ -195,4 +204,29 @@
     <string name="download_failed_create">Impossibile creare «%1$s» nella cartella scelta</string>
     <string name="clip_copy_many">Appunti: %1$d elementi (copia)</string>
     <string name="clip_move_many">Appunti: %1$d elementi (sposta)</string>
+
+    <!-- Visione sul telefono (v1.14): indipendente dalla TV. -->
+    <string name="action_watch_phone">Guarda sul telefono</string>
+    <string name="watch_phone_also">Guarda anche sul telefono</string>
+    <string name="watch_opening">Apertura sul telefono…</string>
+    <string name="watch_needs_tv_update">Per guardare sul telefono aggiorna Manager TV sulla TV alla versione 1.14 o successiva</string>
+    <string name="watch_only_media">Seleziona un solo video o audio da guardare sul telefono</string>
+    <string name="watch_open_failed">Impossibile guardare sul telefono: %1$s</string>
+    <string name="watch_subtitle">Dal disco di %1$s · sul telefono</string>
+    <string name="watch_subtitle_sync">In sincrono con %1$s</string>
+    <string name="watch_sync_detached">La TV ha chiuso il player: la visione continua solo sul telefono</string>
+    <string name="watch_sync_cmd_failed">Comando non arrivato alla TV: controlla il Wi-Fi</string>
+    <string name="watch_close">Chiudi la visione sul telefono (la TV continua)</string>
+    <string name="watch_close_label">Chiudi</string>
+    <string name="watch_pip">Riduci a finestrella</string>
+    <string name="watch_pip_unsupported">La finestrella non è disponibile su questo telefono</string>
+    <string name="watch_retry">Riprova</string>
+    <string name="watch_retrying">Collegamento con la TV interrotto: nuovo tentativo (%1$d di %2$d)…</string>
+    <string name="watch_error_title">Visione interrotta sul telefono</string>
+    <string name="watch_err_network">La TV non risponde. Controlla che sia accesa, con Manager TV in funzione, e che telefono e TV siano nella stessa rete Wi-Fi, poi tocca Riprova.</string>
+    <string name="watch_err_server">La TV ha avuto un problema a leggere il file. Tocca Riprova; se si ripete, controlla il disco USB.</string>
+    <string name="watch_err_gone">Il file non è più disponibile: il disco è stato scollegato o Manager TV è ripartita. Riaprilo dall\'elenco.</string>
+    <string name="watch_err_forbidden">La TV non riconosce più questo telefono (app reinstallata). Torna all\'elenco e riapri il file.</string>
+    <string name="watch_err_unsupported">Il telefono non sa riprodurre questo formato (codec video o audio non supportato). Puoi continuare a guardarlo sulla TV.</string>
+    <string name="watch_err_invalid">Dati della visione non validi: riapri il file dall\'elenco</string>
 </resources>

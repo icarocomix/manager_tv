@@ -11,7 +11,9 @@ import com.icarocomix.icaromanagertv.tv.install.ApkInstaller
 import com.icarocomix.icaromanagertv.tv.playback.PlaybackController
 import com.icarocomix.icaromanagertv.tv.playback.ProgressStore
 import com.icarocomix.icaromanagertv.tv.storage.FileOperations
+import com.icarocomix.icaromanagertv.tv.storage.Node
 import com.icarocomix.icaromanagertv.tv.storage.StorageRepository
+import com.icarocomix.icaromanagertv.tv.stream.StreamRegistry
 import com.icarocomix.icaromanagertv.tv.ui.UiLauncher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +40,20 @@ class TvApp : Application() {
     lateinit var playback: PlaybackController
         private set
     lateinit var files: FileOperations
+        private set
+
+    /** Archivio delle posizioni salvate: lo usa anche il flusso verso il telefono (v1.14). */
+    lateinit var progressStore: ProgressStore
+        private set
+
+    /**
+     * Gettoni di flusso della visione sul telefono (v1.14). Vivono con il processo, non con il
+     * server: un riavvio del server per un cambio di rete non interrompe le visioni in corso.
+     */
+    val streams = StreamRegistry<Node>(keyOf = ProgressStore::keyOf)
+
+    /** Apertura di file con player esterni e di app per pacchetto (anche da [com.icarocomix.icaromanagertv.tv.ui.AppLaunchActivity]). */
+    lateinit var launcher: MediaLauncher
         private set
 
     /** Installazione degli APK presenti sui dischi (v1.12); usato anche dal ricevitore dell'esito. */
@@ -71,10 +87,10 @@ class TvApp : Application() {
         // Per primo: così finiscono nei file anche i log dell'inizializzazione qui sotto.
         AppLogs.start(this)
         storage = StorageRepository(this)
-        val launcher = MediaLauncher(this, storage)
+        launcher = MediaLauncher(this, storage)
         // Un solo archivio delle posizioni: il player lo scrive, il file manager lo legge per le
         // barre di avanzamento nelle righe.
-        val progressStore = ProgressStore(this)
+        progressStore = ProgressStore(this)
         // Il player notifica titolo e messaggi tramite il controller del file manager: così
         // finiscono nello stato e nei toast già trasmessi a TV e telefono. Le lambda leggono
         // `controller` solo al momento della chiamata, quando è già inizializzato.

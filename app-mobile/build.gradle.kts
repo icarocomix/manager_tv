@@ -43,6 +43,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
     // Client WebSocket con ping periodici: rileva in pochi secondi un collegamento caduto.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Visione sul telefono (v1.14): stesso Media3 della TV, solo player e interfaccia. Il flusso
+    // HTTP progressivo dal disco della TV non richiede i moduli DASH/HLS.
+    implementation("androidx.media3:media3-exoplayer:1.10.0")
+    implementation("androidx.media3:media3-ui:1.10.0")
 
     testImplementation("junit:junit:4.13.2")
 }
