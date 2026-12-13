@@ -163,6 +163,39 @@ Il default dello stato condiviso passa a «attiva» (anche nella decodifica di m
 campo), le caselle di TV e telefono partono selezionate e la TV memorizza la scelta dell'utente
 nelle proprie preferenze: chi la disattiva la ritrova disattivata al riavvio.
 
+### Focus sull'elenco all'uscita da una cartella (v1.15.1)
+Problema: risalendo di cartella (Indietro del telecomando o del pad del telefono, chip del
+percorso) il focus finiva sul pannello laterale. Cause, che si sommavano:
+- con un nuovo elenco tutte le righe cambiano id (l'id contiene la sequenza) e vengono rimosse;
+  lo stesso accade ai chip del percorso. Rimossa la vista con il focus, Android in modalità D-pad
+  (da Android 9) lo assegna alla prima vista selezionabile della finestra, cioè `btn_root` del
+  pannello laterale;
+- il controller pubblicava l'elenco e poi, con un secondo aggiornamento, la selezione: la UI
+  poteva disegnare il nuovo elenco con la selezione della cartella interna (nessuna riga da
+  focalizzare, o una riga sbagliata la cui selezione tornava al controller);
+- al render successivo il focus era già sul pannello, quindi non veniva più riportato.
+
+Nel codice non c'è alcun `requestFocus` sul pannello, né perdita di `descendantFocusability`
+fuori dal video a schermo intero.
+
+Decisioni:
+- **Controller**: elenco e campi che ne dipendono (selezione, messaggio, stato della ricerca)
+  nello stesso aggiornamento dello stato che porta `listingSeq`; per ogni sequenza esiste un solo
+  stato, già coerente. Risalendo, la selezione è la cartella da cui si è usciti.
+- **TV**: se il cambio di elenco parte con il focus nell'elenco, sul percorso o senza focus, prima
+  di ricostruire righe e chip il focus viene parcheggiato sulla RecyclerView
+  (`beforeDescendants` temporaneo: Android non interviene e RecyclerView non tenta il proprio
+  recupero su una riga qualunque). Il ripristino resta in attesa finché lo stato non si riferisce
+  al nuovo elenco (`listingSeq`), poi va sulla voce selezionata (o sulla prima riga se filtrata;
+  con cartella vuota resta sulla lista) e la lista torna `afterDescendants`.
+- **TV**: le richieste di focus posticipate portano un token e attendono il layout (tentativi
+  limitati): una richiesta superata non sposta il focus, perché il focus su una riga ne cambia
+  la selezione anche nel controller e sul telefono.
+
+Alternative scartate: `nextFocusLeft`/blocco del pannello (renderebbe irraggiungibile il pannello
+con SINISTRA dalla radice); id stabili indipendenti dalla sequenza (cartelle diverse avrebbero
+id uguali e RecyclerView riporterebbe il focus su righe di un altro elenco).
+
 ## Piano
 
 1. TV: «Indietro» a due livelli nel callback dell'activity.

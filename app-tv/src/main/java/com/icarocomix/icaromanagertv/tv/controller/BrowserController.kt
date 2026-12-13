@@ -905,21 +905,21 @@ class BrowserController(
 
         fun onSearchBatch(token: Int, batch: List<SearchHit>) {
             if (token != searchToken) return
-            if (!isShowingResults()) {
-                // Primo blocco (anche vuoto): passo dall'elenco della cartella ai risultati.
-                hits = emptyList()
-                state.update { it.copy(selected = -1) }
-            }
+            // Primo blocco (anche vuoto): passo dall'elenco della cartella ai risultati, e la
+            // selezione della cartella non vale più.
+            val firstBatch = !isShowingResults()
+            if (firstBatch) hits = emptyList()
             hits = hits + batch
             shownNodes = hits.map { it.node }
-            publishListing(complete = false, searchResults = true)
-            if (state.value.selected < 0 && hits.isNotEmpty()) select(0)
+            publishListing(complete = false, searchResults = true) { s, _ ->
+                val kept = if (firstBatch) -1 else s.selected
+                s.copy(selected = if (kept < 0 && hits.isNotEmpty()) 0 else kept)
+            }
         }
 
         fun onSearchDone(token: Int) {
             if (token != searchToken) return
-            publishListing(complete = true, searchResults = true)
-            state.update { it.copy(searching = false, listingSeq = seq) }
+            publishListing(complete = true, searchResults = true) { s, _ -> s.copy(searching = false) }
         }
 
         fun isShowingResults(): Boolean = listing.value.searchResults
@@ -953,19 +953,27 @@ class BrowserController(
         private fun showDirectory(selectName: String?) {
             hits = emptyList()
             shownNodes = dirNodes
-            publishListing(complete = true, searchResults = false)
-            val visible = visibleIndices()
-            val preferred = selectName?.let { name -> shownNodes.indexOfFirst { it.name == name } }?.takeIf { it in visible }
-            state.update {
-                it.copy(
-                    listingSeq = seq,
-                    selected = preferred ?: visible.firstOrNull() ?: -1,
-                    message = dirMessage,
-                )
+            // Selezione (es. la cartella da cui si è appena usciti) e messaggio viaggiano nello
+            // stesso aggiornamento dell'elenco: la UI non vede mai il nuovo elenco con la
+            // selezione della cartella precedente.
+            publishListing(complete = true, searchResults = false) { s, visible ->
+                val preferred = selectName?.let { name -> shownNodes.indexOfFirst { it.name == name } }?.takeIf { it in visible }
+                s.copy(selected = preferred ?: visible.firstOrNull() ?: -1, message = dirMessage)
             }
         }
 
-        private fun publishListing(complete: Boolean, searchResults: Boolean) {
+        /**
+         * Pubblica l'elenco di [shownNodes] con una nuova sequenza. [adjust] completa, nello
+         * stesso aggiornamento di `state` che porta `listingSeq`, i campi che dipendono dal nuovo
+         * elenco (selezione, messaggio, ricerca): riceve lo stato già riferito al nuovo elenco e
+         * gli indici visibili con il filtro corrente. Così per ogni `listingSeq` esiste un solo
+         * stato, già coerente.
+         */
+        private fun publishListing(
+            complete: Boolean,
+            searchResults: Boolean,
+            adjust: (RemoteState, IntArray) -> RemoteState = { s, _ -> s },
+        ) {
             seq = ++seqCounter
             val crumbs = stack.map { it.name }
             val entries = if (searchResults) {
@@ -980,9 +988,13 @@ class BrowserController(
                 shownNodes.map { it.toEntry() }
             }
             synchronized(recentListings) { recentListings[seq] = ListingRef(stack.lastOrNull(), shownNodes) }
-            listing.value = Listing(seq, crumbs, entries, searchResults = searchResults, complete = complete)
+            val published = Listing(seq, crumbs, entries, searchResults = searchResults, complete = complete)
+            listing.value = published
             // Elenco nuovo: lo scroll indicato dal telefono si riferiva al precedente.
-            state.update { it.copy(listingSeq = seq, scrollTop = -1) }
+            state.update { current ->
+                val visible = SearchText.visibleIndices(published.entries, current.query)
+                adjust(current.copy(listingSeq = seq, scrollTop = -1), visible)
+            }
             // Leggo gli avanzamenti con un comando successivo: l'elenco parte subito, le barre
             // arrivano un istante dopo in un messaggio a parte.
             commands.trySend(Command.RefreshProgress(this, seq))

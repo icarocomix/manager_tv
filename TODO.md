@@ -315,3 +315,10 @@ completati; decisioni in `docs/visione-sul-telefono.md`.
 - [ ] «Guarda anche sul telefono»: stesso punto, allineamento in pochi secondi, chiusura del telefono con TV al punto giusto
 - [ ] Pausa/salto/velocità sulla TV seguiti dal telefono; pausa e salto dal telefono eseguiti sulla TV; passaggio al file successivo
 - [ ] Stop sulla TV con telefono che prosegue da solo; telefono in finestrella e uscita/ritorno dal background
+
+## Fase 23 — Focus sull'elenco all'uscita da una cartella (v1.15.1): verifiche aperte sull'hardware
+Correzione e `distApk` 1.15.1 completati; decisioni in `docs/indietro-pad-avvio-a-freddo-ricerca.md`.
+- [ ] Indietro del telecomando da una sottocartella: focus sulla cartella appena chiusa
+- [ ] Chip del percorso (livello intermedio e «Archivi»): focus sull'elenco, non sul pannello
+- [ ] Indietro dal pad del telefono; Indietro con una ricerca attiva; ingresso in cartella vuota
+- [ ] SINISTRA dalla radice raggiunge ancora il pannello laterale

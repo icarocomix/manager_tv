@@ -121,6 +121,17 @@ class TvMainActivity : AppCompatActivity() {
     private var lastSeq = -1
     private var hadRuntimePermission = false
 
+    /**
+     * Cambio di elenco (cartella, percorso, ricerca) iniziato con il focus nell'elenco o sul
+     * percorso: il focus va riportato su una riga appena lo stato si riferisce al nuovo elenco.
+     * Resta valido tra un render e l'altro, finché non viene applicato.
+     */
+    private var restoreListFocus = false
+
+    /** Identifica l'ultima richiesta di focus su una riga: quelle posticipate e superate si annullano. */
+    private var focusToken = 0
+    private lateinit var crumbsView: ViewGroup
+
     // Ultima disposizione applicata al player: evito di rifare layout e focus a ogni secondo.
     private var appliedActive = false
     private var appliedView: TvView? = null
@@ -544,6 +555,7 @@ class TvMainActivity : AppCompatActivity() {
         list.adapter = adapter
         list.itemAnimator = null
 
+        crumbsView = findViewById<LinearLayout>(R.id.crumbs)
         crumbBar = CrumbBar(findViewById<HorizontalScrollView>(R.id.crumbs_scroll), findViewById<LinearLayout>(R.id.crumbs)) { depth ->
             if (depth == 0) controller.submit(ClientMessage.Root) else controller.submit(ClientMessage.Crumb(depth))
         }
@@ -782,9 +794,19 @@ class TvMainActivity : AppCompatActivity() {
     private fun render(listing: Listing, state: RemoteState) {
         val visible = SearchText.visibleIndices(listing.entries, state.query)
         val structural = listing.seq != lastSeq
-        // Se il focus era nell'elenco (o in nessun punto), dopo un cambio di elenco lo riporto
-        // sulla voce selezionata: notifyDataSetChanged altrimenti lo perderebbe.
-        val focusInList = list.hasFocus() || currentFocus == null
+        // Stato riferito a questo elenco: il controller pubblica prima l'elenco e subito dopo lo
+        // stato con la selezione nuova, quindi posso ricevere per un istante il nuovo elenco con
+        // la selezione della cartella precedente. In quel caso non decido nulla sul focus.
+        val consistent = state.listingSeq == listing.seq
+        // Se il focus era nell'elenco, sul percorso (chip appena premuto) o in nessun punto, dopo
+        // un cambio di elenco lo riporto sulla voce selezionata.
+        val focusInList = list.hasFocus() || crumbsView.hasFocus() || currentFocus == null
+        if (structural && focusInList) {
+            restoreListFocus = true
+            // Prima di togliere righe e chip: altrimenti Android, perso il focus, lo darebbe
+            // alla prima vista selezionabile della finestra, cioè il pannello laterale.
+            parkFocusOnList()
+        }
         // Scroll del telefono ancora da applicare (sincronizzazione attiva, o adozione della
         // posizione del telefono alla riattivazione).
         val scrollKey = listing.seq to state.scrollTop
@@ -812,11 +834,21 @@ class TvMainActivity : AppCompatActivity() {
         nowPlaying.visibility = if (state.nowPlaying == null) View.GONE else View.VISIBLE
         nowPlaying.text = state.nowPlaying?.let { getString(CommonR.string.now_playing, it) }
 
+        if (!consistent) return
         val position = adapter.positionOf(state.selected)
-        if (structural) {
+        val restoring = restoreListFocus
+        if (restoring) {
+            restoreListFocus = false
             lastSelected = state.selected
             // Con uno scroll del telefono da applicare il focus lo sistema applyRemoteScroll.
-            if (focusInList && position >= 0 && !pendingScroll) focusPosition(position)
+            // Altrimenti: la voce selezionata (la cartella appena chiusa), o la prima riga se la
+            // selezionata è filtrata; con l'elenco vuoto il focus resta sulla lista.
+            if (!pendingScroll) {
+                val target = if (position >= 0) position else if (adapter.itemCount > 0) 0 else -1
+                if (target >= 0) focusPosition(target) else releaseParkedFocus()
+            }
+        } else if (structural) {
+            lastSelected = state.selected
         } else if (state.selected != lastSelected) {
             // Selezione cambiata dal telefono: sposto il focus se l'utente sta navigando
             // l'elenco, altrimenti mi limito a scorrere (non rubo il focus al campo di ricerca).
@@ -827,7 +859,32 @@ class TvMainActivity : AppCompatActivity() {
         }
         if (pendingScroll) {
             lastAppliedScroll = scrollKey
-            applyRemoteScroll(state.scrollTop, keepFocus = focusInList || list.hasFocus())
+            applyRemoteScroll(state.scrollTop, keepFocus = restoring || list.hasFocus())
+        }
+    }
+
+    /**
+     * Tiene il focus sulla RecyclerView stessa mentre righe e chip del percorso vengono
+     * ricostruiti. Con `afterDescendants` la lista lo passerebbe a una riga che sta per essere
+     * riciclata; con `beforeDescendants` lo prende lei e la sua rimozione delle righe non lo
+     * tocca (RecyclerView, in questo stato, non tenta neanche il proprio recupero del focus, che
+     * selezionerebbe una riga a caso). Lo rilascio in [releaseParkedFocus] quando una riga lo
+     * riceve. Con il file manager bloccato (video a schermo intero) non faccio nulla.
+     */
+    private fun parkFocusOnList() {
+        if (browser.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS) return
+        if (list.isFocused) return
+        list.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        if (!list.requestFocus()) {
+            Log.w(TAG, "Impossibile parcheggiare il focus sulla lista durante il cambio di elenco")
+            list.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+    }
+
+    /** Ripristina la navigazione normale nella lista (vedi [parkFocusOnList]). */
+    private fun releaseParkedFocus() {
+        if (list.descendantFocusability != ViewGroup.FOCUS_AFTER_DESCENDANTS) {
+            list.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
     }
 
@@ -843,14 +900,20 @@ class TvMainActivity : AppCompatActivity() {
         val lm = list.layoutManager as LinearLayoutManager
         lm.scrollToPositionWithOffset(position, 0)
         if (!keepFocus) return
+        val token = ++focusToken
         list.post {
+            if (token != focusToken) return@post
             val first = lm.findFirstCompletelyVisibleItemPosition()
             val last = lm.findLastCompletelyVisibleItemPosition()
-            if (first == RecyclerView.NO_POSITION) return@post
+            if (first == RecyclerView.NO_POSITION) {
+                releaseParkedFocus()
+                return@post
+            }
             val selectedPosition = adapter.positionOf(controller.state.value.selected)
             val target = if (selectedPosition in first..last) selectedPosition else first
             // Se cambia riga, onSelect la comunica al controller (e quindi al telefono).
             list.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
+            releaseParkedFocus()
         }
     }
 
@@ -996,15 +1059,36 @@ class TvMainActivity : AppCompatActivity() {
         lastSentQuery = null
     }
 
+    /**
+     * Porta il focus sulla riga [position], a layout applicato. Dopo un cambio di elenco la riga
+     * esiste solo quando la RecyclerView ha eseguito il layout: finché ci sono aggiornamenti in
+     * sospeso riprovo ai passaggi successivi del main thread, per un numero limitato di volte.
+     * Ogni chiamata annulla le precedenti ancora in attesa ([focusToken]): una richiesta
+     * superata non deve spostare il focus, perché il focus su una riga ne cambia la selezione
+     * anche nel controller (e sul telefono).
+     */
     private fun focusPosition(position: Int) {
+        val token = ++focusToken
         list.scrollToPosition(position)
+        tryFocusPosition(position, token, FOCUS_ATTEMPTS)
+    }
+
+    private fun tryFocusPosition(position: Int, token: Int, attemptsLeft: Int) {
         list.post {
-            val holder = list.findViewHolderForAdapterPosition(position)
-            if (holder != null) {
-                holder.itemView.requestFocus()
-            } else {
-                // Riga non ancora disposta dopo lo scroll: riprovo al prossimo passaggio di layout.
-                list.post { list.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus() }
+            if (token != focusToken) return@post
+            val ready = !list.hasPendingAdapterUpdates() && !list.isLayoutRequested
+            val holder = if (ready) list.findViewHolderForAdapterPosition(position) else null
+            when {
+                holder != null -> {
+                    holder.itemView.requestFocus()
+                    releaseParkedFocus()
+                }
+                attemptsLeft > 1 -> tryFocusPosition(position, token, attemptsLeft - 1)
+                else -> {
+                    // Riga mai disposta: il focus resta comunque sulla lista, non sul pannello.
+                    Log.w(TAG, "Riga $position non disponibile per il focus dopo $FOCUS_ATTEMPTS tentativi")
+                    releaseParkedFocus()
+                }
             }
         }
     }
@@ -1241,6 +1325,8 @@ class TvMainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "TvMainActivity"
         const val PREFS = "tv_ui"
+        /** Passaggi del main thread entro cui una riga appena ricostruita deve essere disposta. */
+        const val FOCUS_ATTEMPTS = 10
         /** versionCode per cui la procedura dei permessi è già stata eseguita. */
         const val KEY_SETUP_VERSION = "permission_setup_version"
         const val STEP_RUNTIME = "runtime"
