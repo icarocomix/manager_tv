@@ -19,8 +19,8 @@ Stato globale della riproduzione unico e sincronizzato tra TV e telefono.
 
 | Tema | Scelta | Alternative scartate e motivo |
 |---|---|---|
-| Motore di riproduzione | **Player integrato Media3 ExoPlayer 1.10.0** (moduli `exoplayer` + `ui`) per video e audio | Player esterno via `ACTION_VIEW` (versione 1.0): un'app non può comandare un'altra app, quindi niente miniatura in-app, posizione, autoplay o salti remoti. VLC-lib/libmpv: decine di MB nativi per ABI, eccessivi per TV economiche |
-| Formati non gestiti | **Ripiego automatico sul player esterno**: errori di contenitore/decoder e tracce audio o video scartate perché non decodificabili (tipico DTS/AC3 senza licenza) | Lasciare il film muto o mostrare solo un errore: peggiore del comportamento della 1.0. Immagini, playlist testuali (m3u/pls) e altri file continuano ad andare alle app esterne |
+| Motore di riproduzione | **Media3 ExoPlayer 1.10.0** come motore principale; dalla v1.15.2 **libVLC 3.7.8 come motore di riserva integrato** (vedi sezione v1.15.2) | Player esterno via `ACTION_VIEW` (versione 1.0): un'app non può comandare un'altra app. Fino alla 1.15.1 libVLC era scartato per il peso (decine di MB nativi per ABI); è stato adottato quando è diventato necessario riprodurre ogni codec |
+| Formati non gestiti | Dalla v1.15.2: **passaggio a libVLC** dallo stesso punto; player esterno solo se fallisce anche libVLC (fino alla 1.15.1 si passava subito al player esterno) | Lasciare il film muto o mostrare solo un errore |
 | Miniatura | **Overlay in-app**: la stessa `PlayerView` cambia solo dimensioni e posizione (400×225 dp in basso a destra, dentro l'area sicura per l'overscan) | Picture-in-Picture di sistema: sposta l'activity in una finestra separata, quindi il file manager della stessa app non resta navigabile; inoltre su molte TV il PiP è assente o disattivato. Due `PlayerView` distinte: cambio di superficie con scatto e possibile reinizializzazione del decoder |
 | Proprietà del player | Un solo `ExoPlayer` posseduto dall'Application (`PlaybackController`), agganciato all'activity quando visibile | Player nell'activity: si perderebbe a ogni ricreazione e non sarebbe comandabile dal server quando l'activity è chiusa |
 | Thread | Tutto lo stato del player sul main thread; metodi pubblici che rimbalzano sul main; archivio su un dispatcher IO **seriale** | Lock espliciti: ExoPlayer impone comunque un thread unico; il dispatcher seriale garantisce che salvataggi e cancellazioni avvengano nell'ordine richiesto |
@@ -208,7 +208,35 @@ memoria interna o SAF.
 - Formati non gestiti dal decoder della TV (DTS, profili HEVC oltre le capacità) continuano a
   passare al player esterno.
 
+## Decisioni in vigore: tutti i codec con libVLC di riserva (v1.15.2)
+
+Problema: un AVI avviato sulla TV non mostrava il video. ExoPlayer usa solo i decoder della
+piattaforma e fallisce in tre modi, i primi due silenziosi:
+- **traccia video scartata**: l'estrattore AVI di Media3 ignora i codec che non riconosce (DivX 3 /
+  MS-MPEG4, codec proprietari) → parte il solo audio su schermo nero, senza errori;
+- **traccia accettata ma non disegnata**: MPEG-4 ASP (Xvid/DivX 5 con B-frame) dichiarato
+  supportato da decoder che reggono solo il profilo semplice → audio e nessun fotogramma;
+- errori espliciti di contenitore o decoder (WMV, RealMedia, MJPEG…).
+
+| Tema | Scelta | Alternative scartate e motivo |
+|---|---|---|
+| Copertura dei codec | libVLC (`org.videolan.android:libvlc-all:3.7.8`, ultima stabile 3.x) nel modulo `:common`, usato da TV e telefono | Estensione FFmpeg di Media3: copre bene l'audio ma non DivX 3/MJPEG, e non esiste un pacchetto ufficiale già compilato (serve l'NDK); solo player esterno: dipende da cosa è installato sulla TV |
+| Integrazione | `VlcPlayer`: libVLC esposto come `Player` di Media3 (`SimpleBasePlayer`): PlayerView (controlli, superficie, aspetto), MediaSession, ripresa, playlist e visione sincronizzata sul telefono restano invariati | Sostituire ExoPlayer: riscrittura di sincronizzazione, ripresa e sessione; vista VLC separata: due interfacce da mantenere |
+| Scelta del motore | libVLC subito per le estensioni che la piattaforma non gestisce quasi mai (avi, divx, xvid, wmv, asf, wma, rm, rmvb, ra, ape, flv, ogm, dv); per le altre ExoPlayer, con passaggio a libVLC dallo stesso punto su: traccia video assente, tracce non decodificabili, errore di formato, nessun fotogramma dopo 8 s di riproduzione effettiva | Sempre libVLC: si perderebbero buffering per i 4K, EventLogger e selezione delle tracce di Media3; solo su errore per gli AVI: 8 s di nero prima del passaggio |
+| Ultimo ripiego | Player esterno solo se fallisce anche libVLC; un unico messaggio con problema ed esito (nessun player installato → suggerisce VLC o «Guarda sul telefono») | Due messaggi in sequenza («apro un player esterno» seguito da «nessuna app»): contraddittori |
+| Superficie | Riproduzione rimandata fino a 600 ms in attesa della superficie di PlayerView; superficie collegata più tardi → la traccia video viene riattivata (libVLC crea l'uscita video solo all'attivazione della traccia) | Avvio immediato: libVLC disattiva il video se non c'è superficie |
+| Pausa all'apertura e ripresa | `:start-paused` e `:start-time` sulla sorgente; prima dell'apertura effettiva un salto ricarica la sorgente (libVLC ignora `setTime` finché il file non è aperto); l'intenzione play/pausa pubblicata prevale sugli eventi di libVLC | Play e pausa immediata: si sentirebbe un istante di audio sotto la domanda di ripresa |
+| Peso | Solo `armeabi-v7a` e `arm64-v8a`; librerie native compresse nell'APK (`useLegacyPackaging`), circa +40 MB per APK invece di oltre 90 | Tutte le ABI (x86 solo per emulatori): +200 MB non compressi |
+| R8 | `-keep class org.videolan.libvlc.**` nelle regole consumer di `:common` (chiamate JNI) | — |
+
+Limiti noti del motore di riserva: tracce audio e sottotitoli non selezionabili dal pannello di
+Media3 (libVLC mostra la traccia predefinita del file); nessun EventLogger né statistiche di
+buffering; nessun focus audio gestito da libVLC; licenza LGPL 2.1 (libreria collegata
+dinamicamente, da citare nei crediti).
+
 ### Punti aperti
 - Verifica sulla TV con file 4K oltre 20 GB da USB: dimensione del buffer nei log, numero e durata
   degli stalli prima e dopo, salti in avanti e indietro, ripresa dopo un ripristino.
-
+- Verifica sull'hardware del motore libVLC: AVI DivX 3/Xvid/MJPEG, WMV, RMVB da USB (POSIX e
+  SAF), 4K HEVC aperto da libVLC (decoder hardware via MediaCodec), passaggio da ExoPlayer a
+  libVLC durante la domanda di ripresa, miniatura e ritorno a schermo intero, ritorno da Home.

@@ -26,7 +26,9 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -34,6 +36,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import com.icarocomix.icaromanagertv.common.player.VlcPlayer
 import com.icarocomix.icaromanagertv.common.protocol.EntryKind
 import com.icarocomix.icaromanagertv.common.protocol.Protocol
 import com.icarocomix.icaromanagertv.common.protocol.StreamTicket
@@ -80,13 +83,29 @@ class PhonePlayerActivity : AppCompatActivity() {
     private lateinit var errorRetry: Button
 
     private var session: PhoneWatchSession? = null
-    private var player: ExoPlayer? = null
+    private var player: Player? = null
+
+    /**
+     * Motore in uso: ExoPlayer, o libVLC ([VlcPlayer]) per i formati che il telefono non
+     * decodifica. [vlcToken]: gettone del file per cui ExoPlayer ha già fallito, che resta su
+     * libVLC anche nei ritentativi.
+     */
+    private var usingVlc = false
+    private var vlcToken: String? = null
     private var retryJob: Job? = null
     private var tickJob: Job? = null
     private var videoAspect: Rational? = null
 
     // ---- Visione sincronizzata (v1.15)
     private var syncMode = false
+
+    /**
+     * Controlli sul formato del file corrente (v1.15.2): tracce già esaminate, primo fotogramma
+     * disegnato e riproduzione effettiva trascorsa senza fotogrammi.
+     */
+    private var tracksChecked = false
+    private var firstFrameRendered = false
+    private var playingWithoutFrameMs = 0L
     private var syncJob: Job? = null
     private val syncPolicy = TvSyncPolicy()
     private val syncClient = TvSyncClient()
@@ -183,8 +202,51 @@ class PhonePlayerActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ player
 
-    private fun ensurePlayer(): ExoPlayer {
-        player?.let { return it }
+    /** Player del motore richiesto: riuso quello attivo se è dello stesso tipo. */
+    private fun ensurePlayer(vlc: Boolean): Player {
+        player?.let { current ->
+            if (usingVlc == vlc) return current
+            releaseEngine()
+        }
+        val p = if (vlc) VlcPlayer(this) else createExoPlayer()
+        usingVlc = vlc
+        p.addListener(listener)
+        // I controlli a schermo passano dall'involucro: nel modo sincronizzato inoltra alla TV.
+        playerView.player = SyncControls(p)
+        player = p
+        startTicking()
+        Log.i(TAG, "Player del telefono: ${if (vlc) "libVLC" else "ExoPlayer"}")
+        return p
+    }
+
+    /** Rilascia il solo player (cambio di motore): sessione, sincronizzazione e attese restano. */
+    private fun releaseEngine() {
+        player?.let { p ->
+            p.removeListener(listener)
+            playerView.player = null
+            p.release()
+        }
+        player = null
+    }
+
+    /**
+     * ExoPlayer non sa riprodurre il file sul telefono: riparto con libVLC dalla posizione
+     * raggiunta. Se era già libVLC, il formato non è riproducibile: lo dico all'utente.
+     */
+    private fun switchToVlc(messageIfFailed: Int) {
+        val s = session ?: return
+        if (usingVlc) {
+            failUnsupported(messageIfFailed)
+            return
+        }
+        player?.let { s.updatePosition(it.currentPosition) }
+        Log.w(TAG, "Formato di «${s.ticket.name}» non riproducibile con ExoPlayer: passo a libVLC")
+        vlcToken = s.ticket.token
+        Toast.makeText(this, R.string.watch_switch_vlc, Toast.LENGTH_SHORT).show()
+        startPlayback()
+    }
+
+    private fun createExoPlayer(): ExoPlayer {
         // Timeout ampi: la TV legge da USB e il Wi-Fi può avere picchi; i ritentativi a livello
         // di caricamento li fa già ExoPlayer, quelli a livello di sessione li decido io.
         val http = DefaultHttpDataSource.Factory()
@@ -196,23 +258,23 @@ class PhonePlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .setHandleAudioBecomingNoisy(true)
             .build()
-        p.addListener(listener)
-        // I controlli a schermo passano dall'involucro: nel modo sincronizzato inoltra alla TV.
-        playerView.player = SyncControls(p)
-        player = p
-        startTicking()
         return p
     }
 
     /** (Ri)avvia il flusso dalla posizione della sessione, con l'indirizzo attuale della TV. */
     private fun startPlayback() {
         val s = session ?: return
-        val p = ensurePlayer()
+        // AVI, WMV, RealMedia…: subito libVLC; per gli altri formati libVLC solo dopo che
+        // ExoPlayer ha fallito su questo file.
+        val p = ensurePlayer(vlc = vlcToken == s.ticket.token || VlcPlayer.prefersVlc(s.ticket.name))
         hideProblems()
         val item = MediaItem.Builder()
             .setUri(s.streamUrl())
             .setMediaMetadata(MediaMetadata.Builder().setTitle(s.ticket.name).build())
             .build()
+        tracksChecked = false
+        firstFrameRendered = false
+        playingWithoutFrameMs = 0
         p.setMediaItem(item, s.positionMs)
         p.prepare()
         p.playWhenReady = true
@@ -222,7 +284,10 @@ class PhonePlayerActivity : AppCompatActivity() {
         tickJob?.cancel()
         tickJob = lifecycleScope.launch {
             while (isActive) {
-                player?.let { p -> session?.updatePosition(p.currentPosition) }
+                player?.let { p ->
+                    session?.updatePosition(p.currentPosition)
+                    checkFirstFrame(p)
+                }
                 delay(TICK_MS)
             }
         }
@@ -246,6 +311,28 @@ class PhonePlayerActivity : AppCompatActivity() {
             updatePipParams()
         }
 
+        override fun onTracksChanged(tracks: Tracks) {
+            if (tracksChecked || tracks.isEmpty) return
+            tracksChecked = true
+            val kind = session?.ticket?.kind ?: return
+            // ExoPlayer scarta in silenzio le tracce che il telefono non sa decodificare e
+            // l'estrattore quelle di codec che non riconosce (AVI con DivX 3, MJPEG…): senza
+            // questi controlli il telefono mostrava uno schermo nero, o un video muto, senza
+            // alcuna spiegazione.
+            val videoUsable = tracks.containsType(C.TRACK_TYPE_VIDEO) && tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)
+            val audioLost = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+            Log.i(TAG, "Tracce di «${session?.ticket?.name}»: video utilizzabile=$videoUsable, audio non decodificabile=$audioLost")
+            when {
+                kind == EntryKind.VIDEO && !videoUsable -> switchToVlc(R.string.watch_err_video_unsupported)
+                kind == EntryKind.AUDIO && audioLost -> switchToVlc(R.string.watch_err_audio_unsupported)
+                audioLost -> switchToVlc(R.string.watch_err_audio_unsupported)
+            }
+        }
+
+        override fun onRenderedFirstFrame() {
+            firstFrameRendered = true
+        }
+
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
                 val w = (videoSize.width * videoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
@@ -261,6 +348,11 @@ class PhonePlayerActivity : AppCompatActivity() {
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()?.responseCode
             val kind = PhoneWatchSession.classify(error.errorCode, httpStatus)
+            if (kind == StreamError.UNSUPPORTED && !usingVlc) {
+                Log.w(TAG, "Errore di formato con ExoPlayer (${error.errorCodeName})", error)
+                switchToVlc(R.string.watch_err_unsupported)
+                return
+            }
             Log.w(TAG, "Errore della visione sul telefono (${error.errorCodeName}, HTTP ${httpStatus ?: "-"}) → $kind", error)
             when (val state = s.onError(kind)) {
                 is State.Retrying -> scheduleRetry(state)
@@ -268,6 +360,33 @@ class PhonePlayerActivity : AppCompatActivity() {
                 else -> Unit
             }
         }
+    }
+
+    /**
+     * Video che avanza senza immagini: il decoder del telefono accetta il formato ma non produce
+     * fotogrammi (tipico degli AVI MPEG-4 ASP). Dopo [FIRST_FRAME_TIMEOUT_MS] di riproduzione
+     * effettiva, con l'activity visibile, lo dichiaro non supportato invece di lasciare il nero.
+     */
+    private fun checkFirstFrame(p: Player) {
+        val s = session ?: return
+        if (firstFrameRendered || s.state != State.Active || s.ticket.kind != EntryKind.VIDEO) return
+        if (!p.isPlaying || !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        playingWithoutFrameMs += TICK_MS
+        if (playingWithoutFrameMs < FIRST_FRAME_TIMEOUT_MS) return
+        Log.w(TAG, "Nessun fotogramma di «${s.ticket.name}» dopo $playingWithoutFrameMs ms di riproduzione")
+        switchToVlc(R.string.watch_err_video_unsupported)
+    }
+
+    /** Formato non riproducibile sul telefono: fermo il player locale e lo spiego. La TV non cambia. */
+    private fun failUnsupported(messageRes: Int) {
+        val s = session ?: return
+        player?.let { p ->
+            s.updatePosition(p.currentPosition)
+            p.stop()
+        }
+        val state = s.onError(StreamError.UNSUPPORTED) as? State.Failed ?: return
+        showFailure(state, messageRes)
     }
 
     private fun scheduleRetry(state: State.Retrying) {
@@ -291,11 +410,11 @@ class PhonePlayerActivity : AppCompatActivity() {
         if (s.retryNow()) startPlayback()
     }
 
-    private fun showFailure(state: State.Failed) {
+    private fun showFailure(state: State.Failed, messageRes: Int? = null) {
         retryJob?.cancel()
         retryingView.visibility = View.GONE
         errorText.setText(
-            when (state.reason) {
+            messageRes ?: when (state.reason) {
                 StreamError.NETWORK -> R.string.watch_err_network
                 StreamError.SERVER -> R.string.watch_err_server
                 StreamError.GONE -> R.string.watch_err_gone
@@ -428,7 +547,7 @@ class PhonePlayerActivity : AppCompatActivity() {
      * sincronizzato, lo inoltra alla TV. Le correzioni della sincronizzazione agiscono invece
      * direttamente sul player, senza passare da qui (niente rimbalzi verso la TV).
      */
-    private inner class SyncControls(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
+    private inner class SyncControls(private val exo: Player) : ForwardingPlayer(exo) {
         override fun play() {
             super.play()
             sendSyncCommand(Protocol.CMD_PLAY)
@@ -574,6 +693,9 @@ class PhonePlayerActivity : AppCompatActivity() {
         private const val READ_TIMEOUT_MS = 20_000
         private const val CONTROLLER_TIMEOUT_MS = 3_000
         private const val TICK_MS = 1_000L
+
+        /** Riproduzione effettiva senza alcun fotogramma oltre la quale il decoder è inadatto. */
+        private const val FIRST_FRAME_TIMEOUT_MS = 8_000L
         private const val EXTRA_SYNC = "sync"
 
         /** Intervallo tra due letture dello stato della TV nella visione sincronizzata. */

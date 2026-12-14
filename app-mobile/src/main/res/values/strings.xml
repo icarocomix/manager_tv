@@ -138,7 +138,7 @@
     <string name="transfer_size_unknown">dimensione sconosciuta</string>
 
     <string name="credits_description_mobile">Telecomando per Manager TV: trova da solo la TV nella rete Wi-Fi di casa, mostra in tempo reale le cartelle dei dischi USB collegati al televisore e permette di cercare con la tastiera del telefono, avviare video, musica e foto sulla TV e comandarne il player: pausa, salti, file precedente e successivo, ripresa dal punto interrotto e riproduzione automatica. Funziona anche come telecomando generale della TV Android TV / Google TV (navigazione, Home, accensione, volume, tasti multimediali, avvio di Netflix, Disney+, Prime Video e Palinsesto) tramite il servizio di controllo remoto di sistema, anche con Manager TV chiusa.</string>
-    <string name="credits_libraries_mobile">Realizzata con AndroidX e OkHttp (Apache 2.0).</string>
+    <string name="credits_libraries_mobile">Realizzata con AndroidX, Media3 ExoPlayer e OkHttp (Apache 2.0) e libVLC di VideoLAN (LGPL 2.1, decoder software di riserva).</string>
 
     <!-- Telecomando generale (v1.10): servizio di sistema della TV + companion. -->
     <string name="nav_remote">Telecomando</string>
@@ -228,5 +228,8 @@
     <string name="watch_err_gone">Il file non è più disponibile: il disco è stato scollegato o Manager TV è ripartita. Riaprilo dall\'elenco.</string>
     <string name="watch_err_forbidden">La TV non riconosce più questo telefono (app reinstallata). Torna all\'elenco e riapri il file.</string>
     <string name="watch_err_unsupported">Il telefono non sa riprodurre questo formato (codec video o audio non supportato). Puoi continuare a guardarlo sulla TV.</string>
+    <string name="watch_err_video_unsupported">Il telefono non sa mostrare le immagini di questo file (codec video non supportato, frequente con gli AVI DivX/Xvid). Puoi continuare a guardarlo sulla TV.</string>
+    <string name="watch_err_audio_unsupported">Il telefono non sa riprodurre l\'audio di questo file (codec non supportato). Puoi continuare ad ascoltarlo sulla TV.</string>
+    <string name="watch_switch_vlc">Formato non gestito dal player del telefono: uso il decoder software</string>
     <string name="watch_err_invalid">Dati della visione non validi: riapri il file dall\'elenco</string>
 </resources>

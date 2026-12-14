@@ -19,8 +19,12 @@ import com.icarocomix.icaromanagertv.tv.storage.StorageRepository
  */
 class MediaLauncher(private val context: Context, private val storage: StorageRepository) {
 
-    /** Esito dell'apertura: [started] se l'Intent è stato consegnato, [message] da mostrare all'utente. */
-    data class Result(val started: Boolean, val message: String? = null)
+    /**
+     * Esito dell'apertura: [started] se l'Intent è stato consegnato, [message] da mostrare
+     * all'utente; [noPlayer] se nessuna app installata accetta il file (né il tipo specifico né
+     * quello generico della famiglia).
+     */
+    data class Result(val started: Boolean, val message: String? = null, val noPlayer: Boolean = false)
 
     fun open(node: Node): Result {
         val uri = try {
@@ -54,7 +58,7 @@ class MediaLauncher(private val context: Context, private val storage: StorageRe
                 return Result(false, context.getString(R.string.error_open_denied, node.name))
             }
         }
-        return Result(false, context.getString(R.string.error_no_player, node.name))
+        return Result(false, context.getString(R.string.error_no_player, node.name), noPlayer = true)
     }
 
     /**

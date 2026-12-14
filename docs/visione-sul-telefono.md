@@ -76,6 +76,30 @@ sostituisce il file e azzera lo stato.
 | Ingresso da elenco | Icona nella barra di selezione, solo con un singolo video/audio spuntato e al posto di «Seleziona tutto», che ricompare dalla seconda voce | Nona icona fissa: sui telefoni da 360 dp non resterebbe spazio per il conteggio |
 | Contrasto | Barra superiore del player al 90 % di opacità sul video: testo secondario ≥ 5,8:1 anche su fotogrammi bianchi (all'80 % scendeva a 4,1:1) | — |
 
+## Formati non riproducibili e handoff (v1.15.2)
+
+Analisi del flusso TV → telefono (gettone da `/api/stream/open`, flusso HTTP con `Range`,
+sincronizzazione `/api/stream/sync`): nessun difetto trovato nello scambio di gettone, posizione e
+percorso del file, che arriva da USB tramite il server della TV (il telefono non accede mai
+direttamente al disco). I fallimenti osservati con gli AVI dipendevano dai formati:
+- sulla TV un AVI non decodificabile chiudeva il player integrato (ripiego sul player esterno): a
+  quel punto la TV non ha più un file «in riproduzione» da agganciare (409) e la posizione del
+  player esterno non è leggibile;
+- sul telefono ExoPlayer scartava in silenzio tracce video o audio non decodificabili: schermo
+  nero o video muto senza alcun messaggio (il messaggio «formato non supportato» scattava solo con
+  un errore esplicito, che in questi casi non arriva).
+
+Decisioni:
+- la TV non chiude più il player per un formato: passa a libVLC (vedi
+  `player-integrato-playlist-resume.md`), quindi resta agganciabile e sincronizzabile;
+- il telefono usa lo stesso `VlcPlayer` sul flusso HTTP: subito per le estensioni tipicamente non
+  supportate, altrimenti dopo traccia video assente o non decodificabile, audio non decodificabile,
+  errore di formato o nessun fotogramma in 8 s; la scelta vale per il file (anche nei ritentativi).
+  Se fallisce anche libVLC compare l'errore esplicito «formato non supportato», con il player
+  locale fermo;
+- con un player esterno sulla TV (ultimo ripiego) l'aggancio non è possibile: resta «Guarda sul
+  telefono» dall'elenco, suggerito dal messaggio della TV.
+
 ## Verifica
 
 - Test JVM della sincronizzazione (v1.15): istantanea della TV (codifica, valori assurdi

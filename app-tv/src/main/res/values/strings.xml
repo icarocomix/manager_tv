@@ -75,9 +75,14 @@
     <string name="player_playlist_done">Riproduzione della cartella terminata</string>
     <string name="player_error">Riproduzione interrotta (%1$s)</string>
     <string name="player_recovering">Lettura del file rallentata: riprendo dallo stesso punto…</string>
-    <string name="player_format_unsupported">Formato di «%1$s» non supportato dal player integrato: apro un player esterno</string>
-    <string name="player_audio_unsupported">L\'audio di «%1$s» non è decodificabile da questa TV: apro un player esterno</string>
-    <string name="player_video_unsupported">Il video di «%1$s» non è decodificabile da questa TV: apro un player esterno</string>
+    <string name="player_format_unsupported">Formato di «%1$s» non supportato dal player integrato</string>
+    <string name="player_audio_unsupported">L\'audio di «%1$s» non è decodificabile da questa TV</string>
+    <string name="player_video_unsupported">Il video di «%1$s» non è decodificabile da questa TV</string>
+    <string name="player_video_missing">Il codec video di «%1$s» non è riconosciuto dal player integrato (es. AVI con DivX 3, MJPEG o codec rari)</string>
+    <string name="player_video_not_rendered">Il decoder della TV non mostra le immagini di «%1$s» (es. AVI DivX/Xvid non compatibile)</string>
+    <string name="player_switch_vlc">%1$s: passo al decoder software integrato</string>
+    <string name="player_fallback_external">%1$s: apro un player esterno</string>
+    <string name="player_fallback_none">%1$s e nessuna app installata sa aprirlo. Installa un player come VLC, oppure guardalo dal telefono con «Guarda sul telefono» (tocco lungo sul file).</string>
     <string name="btn_back_to_player">Torna al player</string>
     <string name="btn_close_player">Chiudi il player</string>
     <string name="mini_hint">OK: schermo intero</string>
@@ -169,7 +174,7 @@
     <string name="actions_none">Nessuna operazione disponibile qui</string>
 
     <string name="credits_description_tv">File manager per Android TV: sfoglia i dischi USB collegati al televisore e riproduce video e musica con il player integrato (miniatura mentre sfogli, ripresa dal punto interrotto, riproduzione automatica della cartella) e apre foto e altri formati con le app installate. Si controlla anche dallo smartphone con l\'app Manager TV Remote, che trova la TV da sola nella rete Wi-Fi di casa.</string>
-    <string name="credits_libraries_tv">Realizzata con AndroidX, Media3 ExoPlayer e Session (Apache 2.0) e NanoHTTPD (BSD-3-Clause).</string>
+    <string name="credits_libraries_tv">Realizzata con AndroidX, Media3 ExoPlayer e Session (Apache 2.0), NanoHTTPD (BSD-3-Clause) e libVLC di VideoLAN (LGPL 2.1, decoder software di riserva).</string>
 
     <!-- Installazione di APK (v1.12). -->
     <string name="apk_working">Preparazione dell\'installazione di «%1$s»</string>

@@ -196,6 +196,33 @@ Alternative scartate: `nextFocusLeft`/blocco del pannello (renderebbe irraggiung
 con SINISTRA dalla radice); id stabili indipendenti dalla sequenza (cartelle diverse avrebbero
 id uguali e RecyclerView riporterebbe il focus su righe di un altro elenco).
 
+### Focus che resta nell'elenco durante lo scorrimento (v1.15.2)
+Problema: scorrendo veloce un elenco lungo (USB) con SU/GIÙ il focus passava al pannello laterale.
+Cause:
+- **eco della selezione**: ogni riga focalizzata invia la selezione al controller, che risponde con
+  lo stato in ritardo rispetto ai tasti. Uno stato con una selezione già superata (es. 6 quando il
+  focus è già sulla 8) era scambiato per un cambio deciso dal telefono: la TV riportava il focus
+  indietro con uno scroll, la riga con il focus usciva dallo schermo e veniva riciclata, e Android
+  dava il focus alla prima vista selezionabile della finestra, nel pannello laterale;
+- **ricerca del focus fuori dalla lista**: se la riga successiva non è ancora disposta (lista in
+  scorrimento, aggiornamenti in sospeso, layout in corso) RecyclerView ripiega sulla ricerca
+  nell'intera finestra, che trova un pulsante del pannello più in basso o più in alto della riga.
+
+Decisioni:
+- **Coda delle selezioni locali** nell'activity: le selezioni inviate e non ancora riflesse; uno
+  stato che riporta una selezione in coda (o quella confermata prima della coda) mentre ne restano
+  di più recenti è un'eco superata e non sposta né il focus né l'evidenziazione. Una selezione che
+  non è in coda viene dal telefono e si applica come prima. Un nuovo elenco svuota la coda.
+- **`FileListView`** (RecyclerView della TV): SU e GIÙ non escono mai dall'elenco; se RecyclerView
+  propone una vista esterna il focus resta sulla riga, la successiva viene portata in vista e
+  focalizzata appena disposta. Escono solo SU dalla prima riga (ricerca e percorso) e le direzioni
+  orizzontali (SINISTRA verso il pannello). Con il focus parcheggiato sulla lista durante un cambio
+  di elenco SU/GIÙ restano sulla lista.
+
+Alternative scartate: `nextFocusUp/Down` sulle righe (non vale per le righe non ancora create);
+Leanback `VerticalGridView` (nuova dipendenza e riscrittura dell'adattatore condiviso con il
+telefono); ignorare per un tempo fisso gli stati dopo un tasto (fragile con reti e TV lente).
+
 ## Piano
 
 1. TV: «Indietro» a due livelli nel callback dell'activity.

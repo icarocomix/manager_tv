@@ -128,6 +128,18 @@ class TvMainActivity : AppCompatActivity() {
      */
     private var restoreListFocus = false
 
+    /**
+     * Selezioni inviate al controller dal focus locale e non ancora riflesse nello stato, in
+     * ordine di invio. Scorrendo veloce con il telecomando lo stato arriva in ritardo rispetto
+     * al focus: senza questa coda uno stato con una selezione già superata sembrava un cambio
+     * deciso dal telefono e riportava il focus indietro, con uno scroll che poteva far uscire la
+     * riga con il focus dallo schermo (e il focus finiva al pannello laterale).
+     */
+    private val pendingLocalSelects = ArrayDeque<Int>()
+
+    /** Selezione già nota al controller prima delle selezioni in coda (ultima confermata). */
+    private var echoBaseline = -1
+
     /** Identifica l'ultima richiesta di focus su una riga: quelle posticipate e superate si annullano. */
     private var focusToken = 0
     private lateinit var crumbsView: ViewGroup
@@ -544,8 +556,12 @@ class TvMainActivity : AppCompatActivity() {
             onOpen = { index -> controller.submit(ClientMessage.Open(controller.listing.value.seq, index)) },
             onSelect = { index ->
                 // Selezione dovuta al focus locale: la registro subito per non "rimbalzare" il
-                // focus quando lo stato tornerà dal controller con lo stesso indice.
+                // focus quando lo stato tornerà dal controller con lo stesso indice, e la metto
+                // tra quelle in attesa di conferma (vedi [isStaleLocalEcho]).
                 lastSelected = index
+                if (pendingLocalSelects.isEmpty()) echoBaseline = controller.state.value.selected
+                pendingLocalSelects.addLast(index)
+                if (pendingLocalSelects.size > MAX_PENDING_SELECTS) pendingLocalSelects.removeFirst()
                 controller.submit(ClientMessage.Select(controller.listing.value.seq, index))
             },
             // OK tenuto premuto su una riga: operazioni sui file di quella voce.
@@ -811,7 +827,11 @@ class TvMainActivity : AppCompatActivity() {
         // posizione del telefono alla riattivazione).
         val scrollKey = listing.seq to state.scrollTop
         val pendingScroll = state.scrollTop >= 0 && scrollKey != lastAppliedScroll
-        adapter.submit(listing, visible, state.selected)
+        // Selezioni locali: un nuovo elenco le rende superate; sullo stesso elenco riconosco lo
+        // stato che riflette una selezione già superata dal focus, e mostro quella del focus.
+        if (structural) pendingLocalSelects.clear()
+        val staleEcho = !structural && consistent && isStaleLocalEcho(state.selected)
+        adapter.submit(listing, visible, if (staleEcho) lastSelected else state.selected)
         lastSeq = listing.seq
 
         crumbBar.render(listing.crumbs, if (listing.searchResults) "🔍 ${state.query}" else null)
@@ -849,7 +869,7 @@ class TvMainActivity : AppCompatActivity() {
             }
         } else if (structural) {
             lastSelected = state.selected
-        } else if (state.selected != lastSelected) {
+        } else if (!staleEcho && state.selected != lastSelected) {
             // Selezione cambiata dal telefono: sposto il focus se l'utente sta navigando
             // l'elenco, altrimenti mi limito a scorrere (non rubo il focus al campo di ricerca).
             lastSelected = state.selected
@@ -861,6 +881,27 @@ class TvMainActivity : AppCompatActivity() {
             lastAppliedScroll = scrollKey
             applyRemoteScroll(state.scrollTop, keepFocus = restoring || list.hasFocus())
         }
+    }
+
+    /**
+     * Vero se [selected] è l'eco di una selezione locale già superata dal focus: lo stato arriva
+     * dal controller in ritardo rispetto ai tasti del telecomando. Consumo dalla coda le
+     * selezioni confermate fino a [selected] compresa; se ne restano, lo stato è vecchio. Anche
+     * la selezione precedente alla coda ([echoBaseline]) è vecchia: lo stato può aggiornarsi per
+     * altri campi prima che il controller elabori la prima selezione in coda. Qualunque altra
+     * selezione viene da fuori (telefono, controller): la coda non vale più.
+     */
+    private fun isStaleLocalEcho(selected: Int): Boolean {
+        if (pendingLocalSelects.isEmpty()) return false
+        val at = pendingLocalSelects.indexOf(selected)
+        if (at < 0) {
+            if (selected == echoBaseline) return true
+            pendingLocalSelects.clear()
+            return false
+        }
+        repeat(at + 1) { pendingLocalSelects.removeFirst() }
+        echoBaseline = selected
+        return pendingLocalSelects.isNotEmpty()
     }
 
     /**
@@ -1327,6 +1368,8 @@ class TvMainActivity : AppCompatActivity() {
         const val PREFS = "tv_ui"
         /** Passaggi del main thread entro cui una riga appena ricostruita deve essere disposta. */
         const val FOCUS_ATTEMPTS = 10
+        /** Selezioni locali in attesa di conferma oltre le quali scarto le più vecchie. */
+        const val MAX_PENDING_SELECTS = 64
         /** versionCode per cui la procedura dei permessi è già stata eseguita. */
         const val KEY_SETUP_VERSION = "permission_setup_version"
         const val STEP_RUNTIME = "runtime"

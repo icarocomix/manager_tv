@@ -322,3 +322,15 @@ Correzione e `distApk` 1.15.1 completati; decisioni in `docs/indietro-pad-avvio-
 - [ ] Chip del percorso (livello intermedio e «Archivi»): focus sull'elenco, non sul pannello
 - [ ] Indietro dal pad del telefono; Indietro con una ricerca attiva; ingresso in cartella vuota
 - [ ] SINISTRA dalla radice raggiunge ancora il pannello laterale
+
+## Fase 24 — Focus stabile nell'elenco, tutti i codec con libVLC di riserva, visione sul telefono senza fallimenti silenziosi (v1.15.2)
+- [x] tv: lista che trattiene SU/GIÙ (FileListView) + eco della selezione locale non più trattata come remota
+- [x] tv: traccia video assente/non disegnata, tracce non decodificabili, errori di formato → libVLC; player esterno solo come ultimo ripiego
+- [x] common: VlcPlayer (libVLC 3.7.8 come Player di Media3), ABI ARM, librerie compresse, regole R8
+- [x] mobile: stessi controlli e ripiego su libVLC nella visione sul telefono
+- [x] version.properties 1.15.2
+- [x] build: test :common 59/59, :app-tv 8/8, :app-mobile 38/38, compilazione tv+mobile, distApk 1.15.2 OK
+- [x] docs di categoria (player, visione sul telefono, focus)
+- [ ] Hardware: scorrimento veloce di elenchi USB lunghi (tenendo premuto GIÙ/SU), anche durante una ricerca e con il telefono collegato
+- [ ] Hardware: AVI DivX 3/Xvid/MJPEG, WMV, RMVB sulla TV con libVLC (schermo intero, miniatura, ripresa, Home e ritorno)
+- [ ] Hardware: «Guarda anche sul telefono» con un AVI riprodotto da libVLC sulla TV; flusso sul telefono con libVLC

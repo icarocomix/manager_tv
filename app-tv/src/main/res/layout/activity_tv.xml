@@ -336,7 +336,8 @@
             android:layout_marginTop="10dp"
             android:layout_weight="1">
 
-            <androidx.recyclerview.widget.RecyclerView
+            <!-- FileListView: SU/GIÙ restano nell'elenco anche durante lo scorrimento veloce. -->
+            <com.icarocomix.icaromanagertv.tv.ui.FileListView
                 android:id="@+id/list"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"

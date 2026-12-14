@@ -13,6 +13,19 @@ android {
         // Versione comune alle due app, letta da version.properties nel build.gradle.kts radice.
         versionCode = rootProject.extra["appVersionCode"] as Int
         versionName = rootProject.extra["appVersionName"] as String
+        // libVLC porta librerie native: solo le architetture ARM di TV e telefoni reali, per
+        // contenere la dimensione dell'APK (le x86 servono solo agli emulatori).
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+    }
+
+    // Librerie native di libVLC compresse nell'APK ed estratte all'installazione: l'APK pesa
+    // circa la metà rispetto alle librerie non compresse (allineate per il caricamento diretto).
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {

@@ -28,7 +28,9 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
+import com.icarocomix.icaromanagertv.common.player.VlcPlayer
 import com.icarocomix.icaromanagertv.common.protocol.ClientMessage
+import com.icarocomix.icaromanagertv.common.protocol.EntryKind
 import com.icarocomix.icaromanagertv.common.protocol.PlaybackState
 import com.icarocomix.icaromanagertv.common.protocol.PlayerAction
 import com.icarocomix.icaromanagertv.common.protocol.TvView
@@ -81,7 +83,14 @@ class PlaybackController(
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val db = Dispatchers.IO.limitedParallelism(1)
 
-    private val _player = MutableStateFlow<ExoPlayer?>(null)
+    private val _player = MutableStateFlow<Player?>(null)
+
+    /**
+     * Motore in uso: ExoPlayer (decoder della TV) o, per i formati che la TV non decodifica,
+     * libVLC ([VlcPlayer], decoder software). Entrambi sono un [Player] di Media3: interfaccia,
+     * sessione, ripresa e visione sul telefono non cambiano.
+     */
+    private var usingVlc = false
 
     /**
      * Sessione multimediale del player corrente: segnala al sistema della TV che c'è una
@@ -111,6 +120,13 @@ class PlaybackController(
     private var trackedPositionMs = 0L
     private var trackedDurationMs = -1L
     private var tracksChecked = false
+
+    /**
+     * Primo fotogramma del file corrente disegnato, e tempo di riproduzione effettiva trascorso
+     * senza che accadesse (vedi [checkFirstFrame]).
+     */
+    private var firstFrameRendered = false
+    private var playingWithoutFrameMs = 0L
 
     /**
      * Vero dal cambio di file fino alla lettura della sua posizione salvata. In quella finestra
@@ -262,7 +278,9 @@ class PlaybackController(
         recoveryJob?.cancel()
         recoveryAttempts = 0
         rebufferSince = 0
-        val p = ensurePlayer()
+        // Formati che la TV quasi sempre non decodifica (AVI DivX/Xvid, WMV, RealMedia…): parto
+        // subito con libVLC invece di aspettare l'errore di ExoPlayer.
+        val p = ensurePlayer(vlc = VlcPlayer.prefersVlc(items[startIndex].name))
         playlist = items
         view = TvView.FULLSCREEN
         trackedIndex = startIndex
@@ -279,8 +297,24 @@ class PlaybackController(
         checkResume(startIndex)
     }
 
-    private fun ensurePlayer(): ExoPlayer {
-        _player.value?.let { return it }
+    /** Player del motore richiesto: riuso quello attivo se è dello stesso tipo. */
+    private fun ensurePlayer(vlc: Boolean): Player {
+        _player.value?.let { current ->
+            if (usingVlc == vlc) return current
+            releaseEngine()
+        }
+        val p = if (vlc) createVlcPlayer() else createExoPlayer()
+        usingVlc = vlc
+        p.addListener(listener)
+        _player.value = p
+        session = createSession(p)
+        Log.i(TAG, "Player creato (${if (vlc) "libVLC" else "ExoPlayer"})")
+        return p
+    }
+
+    private fun createVlcPlayer(): VlcPlayer = VlcPlayer(app).also { it.pauseAtEndOfMediaItems = !autoplay }
+
+    private fun createExoPlayer(): ExoPlayer {
         // Fallback del decoder: se il decoder hardware preferito non si inizializza (frequente
         // sulle TV con profili HEVC/VP9 limitati) ExoPlayer prova il successivo.
         val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
@@ -302,11 +336,55 @@ class PlaybackController(
         // Traccia dettagliata di ogni evento del player (formati, decoder, errori, salti di
         // frame) nei log esportabili: è ciò che serve per capire un problema su una TV remota.
         p.addAnalyticsListener(EventLogger(TAG_EVENTS))
-        p.addListener(listener)
-        _player.value = p
-        session = createSession(p)
-        Log.i(TAG, "Player creato")
         return p
+    }
+
+    /** Rilascia player e sessione del motore attivo, senza toccare playlist e stato dell'app. */
+    private fun releaseEngine() {
+        val p = _player.value ?: return
+        p.removeListener(listener)
+        // Prima la sessione, poi il player che le fa da base.
+        session?.release()
+        session = null
+        p.release()
+        _player.value = null
+    }
+
+    /**
+     * Il file corrente non è riproducibile con ExoPlayer: lo riprendo con libVLC dallo stesso
+     * punto, con la stessa playlist e lo stesso stato di play/pausa. Se è già libVLC a non
+     * farcela, ultimo ripiego: il player esterno.
+     */
+    private fun switchToVlc(reasonRes: Int) {
+        val old = _player.value ?: return
+        if (usingVlc) {
+            handOffToExternal(reasonRes)
+            return
+        }
+        val index = old.currentMediaItemIndex
+        val node = playlist.getOrNull(index) ?: return
+        val reason = app.getString(reasonRes, node.name)
+        val position = if (index == trackedIndex && trackedPositionMs > 0) trackedPositionMs else old.currentPosition.coerceAtLeast(0)
+        val play = old.playWhenReady || playWhenVisible
+        Log.w(TAG, "$reason: passo a libVLC da $position ms")
+        onToast(app.getString(R.string.player_switch_vlc, reason))
+        val items = playlist
+        recoveryJob?.cancel()
+        recoveryAttempts = 0
+        rebufferSince = 0
+        firstFrameRendered = false
+        playingWithoutFrameMs = 0
+        val p = ensurePlayer(vlc = true)
+        p.setMediaItems(items.map(::mediaItemOf), index, position)
+        p.prepare()
+        // Durante la domanda di ripresa (o la sua verifica) resto fermo: decide la risposta.
+        if (play && resumeFromMs < 0 && !resumeCheckPending) startOrDefer(p)
+        publish()
+    }
+
+    private fun applyPauseAtEnd(p: Player?) {
+        (p as? ExoPlayer)?.pauseAtEndOfMediaItems = !autoplay
+        (p as? VlcPlayer)?.pauseAtEndOfMediaItems = !autoplay
     }
 
     /**
@@ -361,7 +439,7 @@ class PlaybackController(
      * scheda "In riproduzione", tasti multimediali con l'app in background) passano dalle stesse
      * regole dei comandi del telefono invece di agire direttamente su ExoPlayer.
      */
-    private fun createSession(p: ExoPlayer): MediaSession? {
+    private fun createSession(p: Player): MediaSession? {
         val sessionPlayer = object : ForwardingPlayer(p) {
             override fun play() {
                 // Domanda di ripresa aperta: "play" vale come "riprendi dal punto salvato".
@@ -432,6 +510,8 @@ class PlaybackController(
         val node = playlist.getOrNull(index) ?: return
         val token = ++itemToken
         tracksChecked = false
+        firstFrameRendered = false
+        playingWithoutFrameMs = 0
         resumeCheckPending = true
         scope.launch(Dispatchers.Main.immediate) {
             val saved = withContext(db) { store.load(node) }
@@ -477,7 +557,7 @@ class PlaybackController(
         resumeJob = null
     }
 
-    private fun startOrDefer(p: ExoPlayer) {
+    private fun startOrDefer(p: Player) {
         if (uiVisible) p.play() else playWhenVisible = true
         publish()
     }
@@ -535,8 +615,8 @@ class PlaybackController(
     private fun setAutoplay(enabled: Boolean) {
         autoplay = enabled
         prefs.edit().putBoolean(KEY_AUTOPLAY, enabled).apply()
-        // Senza autoplay ExoPlayer si ferma alla fine di ogni file invece di passare al successivo.
-        _player.value?.pauseAtEndOfMediaItems = !enabled
+        // Senza autoplay il player si ferma alla fine di ogni file invece di passare al successivo.
+        applyPauseAtEnd(_player.value)
         publish()
     }
 
@@ -548,7 +628,7 @@ class PlaybackController(
 
     /** Chiude la riproduzione e libera il decoder (memoria preziosa sulle TV economiche). */
     private fun close() {
-        val p = _player.value ?: return
+        if (_player.value == null) return
         Log.i(TAG, "Chiusura del player")
         saveCurrent()
         clearPrompt()
@@ -558,12 +638,8 @@ class PlaybackController(
         recoveryJob?.cancel()
         recoveryJob = null
         rebufferSince = 0
-        p.removeListener(listener)
-        // Prima la sessione, poi il player che le fa da base.
-        session?.release()
-        session = null
-        p.release()
-        _player.value = null
+        releaseEngine()
+        usingVlc = false
         playlist = emptyList()
         trackedIndex = -1
         resumeCheckPending = false
@@ -637,20 +713,32 @@ class PlaybackController(
             publish()
             if (tracksChecked || tracks.isEmpty) return
             tracksChecked = true
+            val node = playlist.getOrNull(_player.value?.currentMediaItemIndex ?: -1)
+            logTracks(node, tracks)
             // ExoPlayer disattiva in silenzio le tracce che nessun decoder del televisore sa
             // gestire (tipico: audio DTS/AC3 su TV senza licenza). Un film muto non serve:
             // passo il file al player esterno, che spesso ha decoder software.
             val audioLost = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
             val videoLost = tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)
-            if (audioLost || videoLost) {
-                handOffToExternal(if (audioLost) R.string.player_audio_unsupported else R.string.player_video_unsupported)
+            // Un video senza alcuna traccia video: l'estrattore ha scartato il flusso perché non
+            // ne riconosce il codec (in AVI: DivX 3/MS-MPEG4, codec proprietari). Senza questo
+            // controllo partiva il solo audio su schermo nero, senza alcun messaggio.
+            val videoMissing = node?.kind == EntryKind.VIDEO && !tracks.containsType(C.TRACK_TYPE_VIDEO)
+            when {
+                videoMissing -> switchToVlc(R.string.player_video_missing)
+                videoLost -> switchToVlc(R.string.player_video_unsupported)
+                audioLost -> switchToVlc(R.string.player_audio_unsupported)
             }
+        }
+
+        override fun onRenderedFirstFrame() {
+            firstFrameRendered = true
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Errore di riproduzione (${error.errorCodeName})", error)
             if (error.errorCode in UNSUPPORTED_ERRORS) {
-                handOffToExternal(R.string.player_format_unsupported)
+                switchToVlc(R.string.player_format_unsupported)
             } else if (error.errorCode in RECOVERABLE_ERRORS && recover(error)) {
                 // Ripristino avviato: file, playlist, posizione e play/pausa restano quelli di prima.
                 publish()
@@ -718,14 +806,65 @@ class PlaybackController(
         }
     }
 
-    /** Formato non gestibile dal player integrato: apro il file corrente con un player esterno. */
+    /**
+     * Formato non gestibile dal player integrato: apro il file corrente con un player esterno.
+     * Un solo messaggio dice il problema e l'esito: player esterno avviato, oppure nessuna app
+     * capace di aprirlo (il caso tipico degli AVI su una TV senza VLC), così il fallimento non
+     * resta mai silenzioso né contraddittorio («apro un player esterno» seguito da un errore).
+     */
     private fun handOffToExternal(reasonRes: Int) {
         val node = playlist.getOrNull(_player.value?.currentMediaItemIndex ?: -1) ?: return
-        onToast(app.getString(reasonRes, node.name))
+        val reason = app.getString(reasonRes, node.name)
+        Log.w(TAG, "Ripiego sul player esterno: $reason")
         close()
         val result = launcher.open(node)
-        if (result.started) onNowPlaying(node.name)
-        result.message?.let(onToast)
+        when {
+            result.started -> {
+                onNowPlaying(node.name)
+                onToast(app.getString(R.string.player_fallback_external, reason))
+                result.message?.let(onToast)
+            }
+            result.noPlayer -> onToast(app.getString(R.string.player_fallback_none, reason))
+            else -> {
+                onToast(reason)
+                result.message?.let(onToast)
+            }
+        }
+    }
+
+    /**
+     * Video che "parte" senza immagini: il decoder accetta il formato ma non produce fotogrammi
+     * (tipico degli AVI MPEG-4 ASP — DivX/Xvid con B-frame impacchettati — sui decoder che
+     * supportano solo il profilo semplice). Il player avanza con il solo audio su schermo nero e
+     * nessun errore. Se dopo [FIRST_FRAME_TIMEOUT_MS] di riproduzione effettiva, con l'interfaccia
+     * visibile, non è stato disegnato alcun fotogramma, passo il file al player esterno.
+     * @return true se ho chiuso il player
+     */
+    private fun checkFirstFrame(p: Player): Boolean {
+        if (firstFrameRendered || !uiVisible || !p.isPlaying) return false
+        val node = playlist.getOrNull(p.currentMediaItemIndex) ?: return false
+        if (node.kind != EntryKind.VIDEO || !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return false
+        playingWithoutFrameMs += TICK_MS
+        if (playingWithoutFrameMs < FIRST_FRAME_TIMEOUT_MS) return false
+        Log.w(TAG, "Nessun fotogramma di «${node.name}» dopo ${playingWithoutFrameMs} ms di riproduzione")
+        switchToVlc(R.string.player_video_not_rendered)
+        return true
+    }
+
+    /** Formati delle tracce nei log esportabili: codec e supporto decidono il ripiego. */
+    private fun logTracks(node: Node?, tracks: Tracks) {
+        val described = tracks.groups.joinToString("; ") { group ->
+            val f = group.mediaTrackGroup.getFormat(0)
+            val type = when (group.type) {
+                C.TRACK_TYPE_VIDEO -> "video"
+                C.TRACK_TYPE_AUDIO -> "audio"
+                C.TRACK_TYPE_TEXT -> "testo"
+                else -> "tipo ${group.type}"
+            }
+            val size = if (f.width > 0 && f.height > 0) " ${f.width}x${f.height}" else ""
+            "$type ${f.sampleMimeType}${f.codecs?.let { " ($it)" }.orEmpty()}$size supportata=${group.isSupported}"
+        }
+        Log.i(TAG, "Tracce di «${node?.name}»: ${described.ifEmpty { "nessuna" }}")
     }
 
     // ------------------------------------------------------------------ avanzamento e salvataggi
@@ -739,6 +878,7 @@ class PlaybackController(
                 delay(TICK_MS)
                 val p = _player.value ?: break
                 track(p)
+                if (checkFirstFrame(p)) break
                 sinceSave += TICK_MS
                 if (p.isPlaying && sinceSave >= SAVE_INTERVAL_MS) {
                     sinceSave = 0
@@ -749,7 +889,7 @@ class PlaybackController(
         }
     }
 
-    private fun track(p: ExoPlayer) {
+    private fun track(p: Player) {
         if (p.currentMediaItemIndex != trackedIndex) return
         trackedPositionMs = p.currentPosition
         trackedDurationMs = if (p.duration == C.TIME_UNSET) -1 else p.duration
@@ -860,6 +1000,9 @@ class PlaybackController(
         private const val FORWARD_MS = 30_000L
         private const val END_JUMP_MS = 5_000L
         const val RESUME_TIMEOUT_MS = 15_000L
+
+        /** Riproduzione effettiva senza alcun fotogramma oltre la quale il decoder è inadatto. */
+        private const val FIRST_FRAME_TIMEOUT_MS = 8_000L
 
         // ---- Buffer per file locali grandi (vedi loadControl()).
         private const val MB = 1024 * 1024
