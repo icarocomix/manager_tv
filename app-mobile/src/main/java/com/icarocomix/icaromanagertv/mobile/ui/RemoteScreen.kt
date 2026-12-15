@@ -89,11 +89,12 @@ class RemoteScreen(
             systemOnly += view
         }
         // Manager TV: percorso esistente, che usa l'app TV se risponde e il sistema come ripiego.
+        // Aperta sulla TV, anche il telefono passa al file manager (vedi MainActivity.renderStart).
         root.findViewById<TextView>(R.id.app_manager_tv).apply {
             setTileIcon(this, ContextCompat.getDrawable(context, CommonR.mipmap.ic_launcher))
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                viewModel.starter.openOnTv()
+                viewModel.openManagerOnTv()
             }
         }
         pair.setOnClickListener { viewModel.starter.pairNow() }

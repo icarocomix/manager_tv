@@ -130,6 +130,7 @@ object ProtocolCodec {
         .putOpt("op", s.opText)
         .put("opP", s.opPermille)
         .put("opCancel", s.opCancelable)
+        .put("covered", s.uiCovered)
 
     private fun decodeStatus(o: JSONObject): TvStatus = TvStatus(
         synced = o.optBoolean("sync", true),
@@ -140,6 +141,7 @@ object ProtocolCodec {
         // Fuori intervallo = non stimabile: la barra diventa indeterminata invece di sbagliare.
         opPermille = o.optInt("opP", -1).let { if (it in 0..1000) it else -1 },
         opCancelable = o.optBoolean("opCancel", false),
+        uiCovered = o.optBoolean("covered", false),
     )
 
     private fun encodePlayback(p: PlaybackState): JSONObject = JSONObject()

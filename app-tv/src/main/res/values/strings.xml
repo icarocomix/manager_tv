@@ -180,6 +180,7 @@
     <string name="apk_working">Preparazione dell\'installazione di «%1$s»</string>
     <string name="apk_submitted">«%1$s» pronto: conferma l\'installazione sulla TV</string>
     <string name="apk_confirm_on_tv">Conferma sulla TV l\'installazione di «%1$s» (telecomando o pad del telefono)</string>
+    <string name="remote_keys_covered">Sulla TV è aperta una finestra di sistema: Manager TV non può comandarla. Usa il telecomando della TV, oppure abbina il telefono come telecomando generale (scheda Telecomando › Abbina).</string>
     <string name="apk_installed">«%1$s» installato</string>
     <string name="apk_aborted">Installazione di «%1$s» annullata</string>
     <string name="apk_failed">Installazione di «%1$s» non riuscita: %2$s</string>

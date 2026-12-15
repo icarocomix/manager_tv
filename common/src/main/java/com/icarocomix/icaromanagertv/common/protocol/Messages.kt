@@ -83,7 +83,11 @@ data class RemoteState(
  *   telecomando della TV e il telefono si muovono ciascuno per conto proprio;
  * - [clipCount]/[clipName]/[clipMove]: contenuto degli appunti (unici, sulla TV);
  * - [opText]/[opPermille]: operazione sui file in corso (null se nessuna), avanzamento in
- *   millesimi o -1 se non stimabile; [opCancelable] se si può annullare.
+ *   millesimi o -1 se non stimabile; [opCancelable] se si può annullare;
+ * - [uiCovered] (v1.15.3): l'interfaccia di Manager TV è aperta ma il focus ce l'ha una finestra
+ *   di un'altra app o del sistema (es. la conferma di installazione di un APK). Manager TV non
+ *   può consegnarle i tasti (serve il permesso INJECT_EVENTS, riservato al sistema): il telefono
+ *   li manda al servizio di sistema della TV. Assente nei server precedenti → false.
  */
 data class TvStatus(
     val synced: Boolean = true,
@@ -93,6 +97,7 @@ data class TvStatus(
     val opText: String? = null,
     val opPermille: Int = -1,
     val opCancelable: Boolean = false,
+    val uiCovered: Boolean = false,
 ) {
     val hasClip: Boolean get() = clipCount > 0
     val busy: Boolean get() = opText != null

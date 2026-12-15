@@ -57,12 +57,17 @@ class UiLauncher(private val context: Context, private val onFailure: (String) -
         if (TvApp.isInForeground) {
             // Già in primo piano: nessuna restrizione (per l'activity principale: la riporto in
             // cima, innocuo se lo è già).
+            Log.i(TAG, "Avvio con l'interfaccia in primo piano")
             start()
             return
         }
         val needsOverlay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         val canOverlay = !needsOverlay || Settings.canDrawOverlays(context)
         val overlay = if (needsOverlay && canOverlay) addOverlayWindow() else null
+        // Diagnostica: le finestre aperte da background (conferma di installazione chiesta dal
+        // telefono con Manager TV non in primo piano) seguono questo percorso, quelle aperte con
+        // l'interfaccia visibile no; il log distingue i due casi.
+        Log.i(TAG, "Avvio da background (sovrapposizione concessa: $canOverlay, finestra overlay: ${overlay != null})")
         if (overlay == null) {
             start()
         } else {

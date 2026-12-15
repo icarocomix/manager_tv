@@ -334,3 +334,32 @@ Correzione e `distApk` 1.15.1 completati; decisioni in `docs/indietro-pad-avvio-
 - [ ] Hardware: scorrimento veloce di elenchi USB lunghi (tenendo premuto GIÙ/SU), anche durante una ricerca e con il telefono collegato
 - [ ] Hardware: AVI DivX 3/Xvid/MJPEG, WMV, RMVB sulla TV con libVLC (schermo intero, miniatura, ripresa, Home e ritorno)
 - [ ] Hardware: «Guarda anche sul telefono» con un AVI riprodotto da libVLC sulla TV; flusso sul telefono con libVLC
+
+## Fase 25 — Voce evidenziata negli elenchi dei dialog della TV (v1.15.3)
+- [x] tv: selettore della ListView dei dialog con cornice di focus disegnata sopra le righe (showTracked)
+- [x] version.properties 1.15.3 (versionCode 24)
+- [x] build: compilazione tv, distApk 1.15.3 OK
+- [x] docs di categoria (indietro-pad-avvio-a-freddo-ricerca.md)
+- [ ] Hardware: menu «Esporta log» e menu azioni del file navigati col telecomando e col pad del telefono
+
+## Fase 26 — Pad del telefono sulle finestre di sistema (conferma di installazione APK) (v1.16.0)
+- [x] common: TvStatus.uiCovered (`covered`), codec, test
+- [x] tv: controllo del focus delle finestre (activity, dialog) → BrowserController.setUiCovered; tasti non consegnabili segnalati
+- [x] mobile: RoutingPolicy/TvControlRouter → pad e multimediali al sistema con uiCovered; motivo NOT_PAIRED; test
+- [x] tv: log diagnostici dell'avvio di finestre esterne (primo piano / overlay)
+- [x] version.properties 1.16.0 (versionCode 25)
+- [x] build: test :common 59/59, :app-mobile 40/40, compilazione tv+mobile, distApk 1.16.0 OK
+- [x] docs di categoria (telecomando-generale.md)
+- [ ] Hardware: conferma di installazione chiesta dal telefono navigata col pad (abbinato / non abbinato) e col telecomando fisico; log TV + logcat di sistema se il telecomando fisico non risponde
+
+## Fase 27 — Visione sul telefono: niente standby, audio a schermo spento, video dopo lo standby (v1.17.0)
+- [x] mobile: schermo acceso durante la riproduzione di un video (keepScreenOn)
+- [x] mobile: WatchPlaybackService (mediaPlayback, notifica Pausa/Chiudi, wake lock e Wi-Fi lock in riproduzione), permessi
+- [x] mobile: PhonePlayerActivity → continua a schermo spento, pausa solo uscendo con lo schermo acceso; sincronizzazione attiva anche a schermo spento
+- [x] common: VlcPlayer ricollega l'uscita video quando la superficie viene ricreata (schermo nero dopo lo standby)
+- [x] version.properties 1.17.0 (versionCode 26)
+- [x] mobile: riquadro «Manager TV» del Telecomando → aperta sulla TV, il telefono passa al file manager
+- [x] build: test :common 59/59, :app-mobile 40/40, compilazione tv+mobile, distApk 1.17.0 OK
+- [x] docs di categoria (visione-sul-telefono.md, telecomando-generale.md)
+- [ ] Hardware: riquadro Manager TV con TV in ascolto, TV appena accesa (attesa) e apertura annullata
+- [ ] Hardware: video sincronizzato e indipendente (ExoPlayer e libVLC) → schermo acceso; spegnimento con il tasto → audio continuo, pausa/riprendi dalla notifica e dalla TV; riaccensione → immagine; Home senza PiP → pausa

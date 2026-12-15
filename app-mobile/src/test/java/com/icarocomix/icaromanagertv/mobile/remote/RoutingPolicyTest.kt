@@ -42,6 +42,17 @@ class RoutingPolicyTest {
     }
 
     @Test
+    fun navGoesToSystemWhenAnExternalWindowCoversManagerTv() {
+        // Conferma di installazione sopra Manager TV: l'app in primo piano risulta ancora Manager
+        // TV, ma solo il sistema può consegnare i tasti a quella finestra.
+        val covered = ctx(companion = true, front = Protocol.TV_PACKAGE).copy(companionUiCovered = true)
+        assertEquals(listOf(Route.SYSTEM), RoutingPolicy.routes(ok, covered))
+        assertEquals(listOf(Route.SYSTEM), RoutingPolicy.routes(TvCommand.Media(MediaKey.PLAY_PAUSE), covered.copy(companionPlaybackActive = true)))
+        // Senza abbinamento nessun canale può farlo.
+        assertTrue(RoutingPolicy.routes(ok, covered.copy(system = SystemAvailability.UNPAIRED)).isEmpty())
+    }
+
+    @Test
     fun navWithoutCompanionUsesSystem() {
         assertEquals(listOf(Route.SYSTEM), RoutingPolicy.routes(ok, ctx(companion = false, system = SystemAvailability.PAIRED)))
     }

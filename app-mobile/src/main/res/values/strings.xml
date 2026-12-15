@@ -231,5 +231,10 @@
     <string name="watch_err_video_unsupported">Il telefono non sa mostrare le immagini di questo file (codec video non supportato, frequente con gli AVI DivX/Xvid). Puoi continuare a guardarlo sulla TV.</string>
     <string name="watch_err_audio_unsupported">Il telefono non sa riprodurre l\'audio di questo file (codec non supportato). Puoi continuare ad ascoltarlo sulla TV.</string>
     <string name="watch_switch_vlc">Formato non gestito dal player del telefono: uso il decoder software</string>
+    <string name="watch_channel">Visione sul telefono</string>
+    <string name="watch_notification_playing">In riproduzione sul telefono</string>
+    <string name="watch_notification_paused">In pausa sul telefono</string>
+    <string name="watch_notification_pause">Pausa</string>
+    <string name="watch_notification_play">Riprendi</string>
     <string name="watch_err_invalid">Dati della visione non validi: riapri il file dall\'elenco</string>
 </resources>

@@ -738,14 +738,21 @@ class MainActivity : AppCompatActivity() {
                 .setTitle(R.string.pair_title)
                 .setView(progressView(state.text))
                 .setCancelable(false)
-                .setNegativeButton(R.string.cancel) { _, _ -> starter.cancel() }
+                .setNegativeButton(R.string.cancel) { _, _ ->
+                    viewModel.consumeFilesAfterOpen(success = false)
+                    starter.cancel()
+                }
                 .show()
             is StartState.OfferPairing -> showPairingOffer(state)
             is StartState.AwaitingCode -> showCodeEntry(state)
             is StartState.Finished -> if (state.success) {
                 toast(state.text)
                 starter.acknowledge()
+                // Manager TV aperta dal riquadro del Telecomando: come il pulsante «File manager»
+                // in basso (scelta dell'utente, ricordata per il prossimo avvio).
+                if (viewModel.consumeFilesAfterOpen(success = true)) selectTab(Tab.FILES, byUser = true)
             } else {
+                viewModel.consumeFilesAfterOpen(success = false)
                 startDialog = AlertDialog.Builder(this)
                     .setTitle(R.string.pair_title)
                     .setMessage(state.text)

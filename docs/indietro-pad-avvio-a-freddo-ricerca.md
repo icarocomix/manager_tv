@@ -223,6 +223,20 @@ Alternative scartate: `nextFocusUp/Down` sulle righe (non vale per le righe non 
 Leanback `VerticalGridView` (nuova dipendenza e riscrittura dell'adattatore condiviso con il
 telefono); ignorare per un tempo fisso gli stati dopo un tasto (fragile con reti e TV lente).
 
+### Voce evidenziata negli elenchi dei dialog (v1.15.3)
+Problema: nei dialog con un elenco di voci (esportazione dei log, azioni su file e cartelle)
+navigando col telecomando nessuna voce risultava evidenziata; si illuminava solo il pulsante.
+Causa: il tema dei dialog imposta `android:background` a livello di tema, quindi ogni vista senza
+sfondo esplicito, comprese le righe dell'elenco, diventa opaca; la ListView disegna il selettore
+sotto le righe, che lo coprono. I pulsanti hanno uno sfondo proprio e restano visibili.
+
+Decisione: tutti i dialog della TV passano da `showTracked`, che dopo la creazione imposta come
+selettore della ListView la stessa cornice di focus dei controlli (`tv_focus_item`: bordo
+d'accento #F2B84B su #1D2C40, riempimento bianco al 15% che lascia il testo leggibile) e la
+disegna sopra le righe. Alternative scartate: togliere `android:background` dal tema comune
+(cambierebbe l'aspetto di tutti i dialog anche sul telefono); layout di riga personalizzato con
+`setAdapter` (da replicare in ogni dialog).
+
 ## Piano
 
 1. TV: «Indietro» a due livelli nel callback dell'activity.

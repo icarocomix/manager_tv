@@ -384,6 +384,18 @@ class BrowserController(
         result.message?.let(::toast)
     }
 
+    /**
+     * L'interfaccia della TV è aperta ma il focus è di una finestra di un'altra app o del sistema
+     * (conferma di installazione, impostazioni): lo pubblico nel `status` così il telefono manda i
+     * tasti del pad al servizio di sistema, l'unico che può consegnarli a quella finestra.
+     * Chiamabile da qualunque thread.
+     */
+    fun setUiCovered(covered: Boolean) {
+        if (_status.value.uiCovered == covered) return
+        Log.i(TAG, if (covered) "Focus a una finestra esterna: tasti del pad al sistema" else "Focus di nuovo all'interfaccia della TV")
+        _status.update { it.copy(uiCovered = covered) }
+    }
+
     // ------------------------------------------------------------------ sincronizzazione
 
     /**

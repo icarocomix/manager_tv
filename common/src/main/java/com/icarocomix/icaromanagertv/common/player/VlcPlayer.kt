@@ -92,6 +92,23 @@ class VlcPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val sizeListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
         if (v.width > 0 && v.height > 0) mp.vlcVout.setWindowSize(v.width, v.height)
     }
+
+    /**
+     * Superficie della SurfaceView distrutta e ricreata (schermo spento e riacceso, app in
+     * background e ritorno): alla distruzione libVLC scollega da sé l'uscita video e non la
+     * ricollega più, mentre PlayerView non ripassa la vista al player perché per lei non è
+     * cambiata. Senza questo si sentiva solo l'audio su schermo nero. La ricollego io, dopo che
+     * la superficie nuova è pronta.
+     */
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            main.post(::reattachRecreatedSurface)
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+    }
     private val layoutListener = IVLCVout.OnNewVideoLayoutListener { _, width, height, visibleWidth, visibleHeight, sarNum, sarDen ->
         val w = if (visibleWidth > 0) visibleWidth else width
         val h = if (visibleHeight > 0) visibleHeight else height
@@ -261,6 +278,7 @@ class VlcPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
                 vout.setVideoView(output)
                 surfaceView = output
                 output.addOnLayoutChangeListener(sizeListener)
+                output.holder.addCallback(surfaceCallback)
             }
             is TextureView -> vout.setVideoView(output)
             is SurfaceHolder -> vout.setVideoSurface(output.surface, output)
@@ -286,8 +304,19 @@ class VlcPlayer(context: Context) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private fun detachOutput() {
         surfaceView?.removeOnLayoutChangeListener(sizeListener)
+        surfaceView?.holder?.removeCallback(surfaceCallback)
         surfaceView = null
         if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
+    }
+
+    private fun reattachRecreatedSurface() {
+        val view = surfaceView ?: return
+        // Ancora la stessa uscita e libVLC l'ha davvero scollegata (al primo collegamento la
+        // superficie nasce dopo attachViews, che resta valido: nulla da fare).
+        if (videoOutput !== view || mp.vlcVout.areViewsAttached()) return
+        Log.i(TAG, "Superficie video ricreata: ricollego l'uscita video di libVLC")
+        detachOutput()
+        attachOutput(view)
     }
 
     // ------------------------------------------------------------------ caricamento

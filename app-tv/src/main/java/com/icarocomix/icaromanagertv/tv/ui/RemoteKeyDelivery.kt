@@ -36,7 +36,8 @@ import java.util.concurrent.Executors
  *
  * Su Android 8–9 manca l'elenco pubblico delle finestre del processo ([WindowInspector]): lì
  * cerco tra activity e dialog noti e, se nessuno ha il focus (es. un pannello di Media3), torno
- * all'iniezione di sistema.
+ * all'iniezione di sistema. Da Android 10, se nessuna finestra del processo ha il focus, è di
+ * un'altra app: il tasto non è consegnabile e lo segnalo a chi chiama (v1.15.3).
  */
 class RemoteKeyDelivery(
     private val activity: ComponentActivity,
@@ -49,15 +50,25 @@ class RemoteKeyDelivery(
         Thread(runnable, "remote-key-inject").apply { isDaemon = true }
     }
 
-    /** Da chiamare sul main thread. */
-    fun deliver(keyCode: Int) {
+    /**
+     * Da chiamare sul main thread. Restituisce false se il focus è di una finestra che non
+     * appartiene all'app (conferma di installazione, finestre di sistema): lì il tasto non può
+     * arrivare, perché l'iniezione verso altre app richiede INJECT_EVENTS, riservato al sistema.
+     */
+    fun deliver(keyCode: Int): Boolean {
         val root = focusedWindowRoot()
         if (root == null) {
-            Log.w(TAG, "Nessuna finestra dell'app ha il focus: provo l'iniezione di sistema del tasto $keyCode")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Con l'elenco completo delle finestre del processo l'assenza di focus è certa:
+                // ce l'ha un'altra app. Non tento un'iniezione che il sistema rifiuterebbe.
+                Log.w(TAG, "Il focus è di una finestra esterna all'app: tasto $keyCode non consegnabile")
+                return false
+            }
+            Log.w(TAG, "Nessuna finestra nota dell'app ha il focus: provo l'iniezione di sistema del tasto $keyCode")
             injectFallback(keyCode)
-            return
+            return true
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK && deliverBack(root)) return
+        if (keyCode == KeyEvent.KEYCODE_BACK && deliverBack(root)) return true
 
         // Fuori dal touch mode, come farebbe un tasto vero: in touch mode le viste non
         // "focusable in touch mode" (pulsanti) rifiuterebbero il focus.
@@ -69,7 +80,16 @@ class RemoteKeyDelivery(
         val direction = FOCUS_DIRECTIONS[keyCode]
         if (!handled && direction != null) moveFocus(root, direction)
         root.dispatchKeyEvent(keyEvent(now, KeyEvent.ACTION_UP, keyCode))
+        return true
     }
+
+    /**
+     * Una finestra dell'app (activity, dialog, pannelli di Media3) ha il focus. Su Android 8–9,
+     * senza l'elenco delle finestre del processo, non distinguo un popup dell'app da una finestra
+     * esterna: rispondo true per non dirottare i tasti quando non è certo.
+     */
+    fun appHasFocus(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || focusedWindowRoot() != null
 
     fun shutdown() {
         injector.shutdownNow()

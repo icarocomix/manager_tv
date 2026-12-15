@@ -31,6 +31,7 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -167,6 +168,19 @@ class TvMainActivity : AppCompatActivity() {
     /** Consegna i tasti del pad del telefono alla finestra con il focus (vedi [onRemoteKey]). */
     private val keyDelivery = RemoteKeyDelivery(this) { openDialog?.takeIf { it.isShowing } }
 
+    /**
+     * Verifica, a focus assestato, se una finestra dell'app ha il focus o se ce l'ha una finestra
+     * esterna sopra l'interfaccia (vedi [BrowserController.setUiCovered]).
+     */
+    private val focusCheck = Runnable {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            controller.setUiCovered(!keyDelivery.appHasFocus())
+        }
+    }
+
+    /** Ultimo avviso «finestra di sistema sulla TV»: lo dirado per non ripeterlo a ogni tasto. */
+    private var lastCoveredNoticeAt = 0L
+
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refreshPanelButtons()
         if (StorageAccess.hasRuntime(this)) {
@@ -284,6 +298,7 @@ class TvMainActivity : AppCompatActivity() {
         controller.remoteUiTarget = remoteUiTarget
         // Comando del telefono arrivato con l'app chiusa (che è stata aperta proprio per lui).
         controller.takePendingUi()?.let(::onRemoteUi)
+        scheduleFocusCheck()
     }
 
     override fun onStop() {
@@ -291,6 +306,10 @@ class TvMainActivity : AppCompatActivity() {
         // averlo già sostituito con il proprio (onStart della nuova prima di onStop della vecchia).
         if (controller.remoteKeyTarget === remoteKeyTarget) controller.remoteKeyTarget = null
         if (controller.remoteUiTarget === remoteUiTarget) controller.remoteUiTarget = null
+        // Interfaccia non più visibile: l'instradamento dei tasti torna a dipendere dall'app in
+        // primo piano comunicata dal servizio di sistema.
+        window.decorView.removeCallbacks(focusCheck)
+        controller.setUiCovered(false)
         // Senza superficie il video non si vede: il player va in pausa e salva la posizione.
         attachPlayer(null)
         playback.onUiStopped()
@@ -400,7 +419,24 @@ class TvMainActivity : AppCompatActivity() {
         if (!focusable && browser.hasFocus()) browser.findFocus()?.clearFocus()
     }
 
+    /**
+     * Il focus lascia o riprende la finestra dell'activity: un dialog dell'app, un pannello di
+     * Media3 o una finestra esterna (conferma di installazione di un APK). Ricontrollo poco dopo,
+     * quando anche la nuova finestra ha ricevuto il focus.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        scheduleFocusCheck()
+    }
+
+    private fun scheduleFocusCheck() {
+        val decor = window.decorView
+        decor.removeCallbacks(focusCheck)
+        decor.postDelayed(focusCheck, FOCUS_CHECK_DELAY_MS)
+    }
+
     override fun onDestroy() {
+        window.decorView.removeCallbacks(focusCheck)
         keyDelivery.shutdown()
         openDialog = null
         super.onDestroy()
@@ -421,11 +457,27 @@ class TvMainActivity : AppCompatActivity() {
      * finestra con il focus da [RemoteKeyDelivery].
      */
     private fun onRemoteKey(key: RemoteKey) {
+        // Una finestra esterna ha il focus (es. conferma di installazione): il tasto non deve
+        // muovere l'elenco nascosto sotto di lei né può raggiungerla. Lo segnalo nello stato, così
+        // il telefono passa al servizio di sistema, e avviso chi non può farlo (telefono non
+        // abbinato o precedente alla v1.15.3).
+        if (!keyDelivery.appHasFocus()) {
+            onRemoteKeyRejected()
+            return
+        }
         if (isListNavigation(key)) {
             controller.submit(ClientMessage.Key(key))
-        } else {
-            keyDelivery.deliver(REMOTE_KEY_CODES.getValue(key))
+        } else if (!keyDelivery.deliver(REMOTE_KEY_CODES.getValue(key))) {
+            onRemoteKeyRejected()
         }
+    }
+
+    private fun onRemoteKeyRejected() {
+        controller.setUiCovered(true)
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCoveredNoticeAt < COVERED_NOTICE_INTERVAL_MS) return
+        lastCoveredNoticeAt = now
+        controller.announce(getString(R.string.remote_keys_covered))
     }
 
     // ------------------------------------------------------------------ comandi ui del telefono
@@ -1354,8 +1406,20 @@ class TvMainActivity : AppCompatActivity() {
      */
     private fun AlertDialog.Builder.showTracked(): AlertDialog {
         val dialog = show()
+        // Evidenzio la voce selezionata degli elenchi (setItems). Il tema dei dialog assegna
+        // android:background a ogni vista, quindi anche alle righe, che sono opache e coprono il
+        // selettore che ListView disegna sotto di esse: col telecomando non si vede quale voce è
+        // attiva. Disegno quindi sopra le righe la stessa cornice di focus dei pulsanti, il cui
+        // riempimento è traslucido e lascia il testo leggibile.
+        dialog.listView?.apply {
+            selector = ContextCompat.getDrawable(context, R.drawable.tv_focus_item)
+            setDrawSelectorOnTop(true)
+        }
         openDialog = dialog
         dialog.setOnDismissListener { if (openDialog === dialog) openDialog = null }
+        // Una finestra esterna aperta sopra il dialog gli toglie il focus senza che l'activity ne
+        // sia avvisata (non l'aveva): controllo anche i cambi di focus del dialog.
+        dialog.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener { scheduleFocusCheck() }
         return dialog
     }
 
@@ -1377,6 +1441,9 @@ class TvMainActivity : AppCompatActivity() {
         const val STEP_OVERLAY = "overlay"
         const val ECHO_WINDOW_MS = 1_500L
         const val CONTROLLER_TIMEOUT_MS = 4_000
+        /** Attesa perché il focus passi alla nuova finestra prima di controllarlo. */
+        const val FOCUS_CHECK_DELAY_MS = 250L
+        const val COVERED_NOTICE_INTERVAL_MS = 10_000L
 
         /** Oltre la durata dell'animazione d'ingresso dei controlli Media3 (~250 ms). */
         const val CONTROLLER_RECHECK_MS = 600L

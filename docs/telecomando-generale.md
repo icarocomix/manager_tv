@@ -59,8 +59,8 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
 
 | Comando | Ordine dei canali |
 |---|---|
-| Pad, OK, Indietro | Companion se collegato e Manager TV è in primo piano sulla TV (o l'app in primo piano non è nota), poi sistema; altrimenti solo sistema |
-| Tasti multimediali | Companion solo se il player integrato è attivo e Manager TV è in primo piano, poi sistema; altrimenti sistema |
+| Pad, OK, Indietro | Companion se collegato, Manager TV è in primo piano sulla TV (o l'app in primo piano non è nota) e nessuna finestra esterna la copre, poi sistema; altrimenti solo sistema |
+| Tasti multimediali | Companion solo se il player integrato è attivo, Manager TV è in primo piano e non è coperta, poi sistema; altrimenti sistema |
 | Volume | Sistema (vale per ogni app e per l'audio via HDMI-CEC), poi companion |
 | Home di sistema, accensione, Sorgente, Impostazioni, app rapide | Solo sistema |
 
@@ -70,6 +70,29 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
   anche dentro Manager TV); avrebbe cambiato la semantica dell'elenco usata finora dal pad.
 - Il tasto casetta del pad del file manager resta la Home di Manager TV; quello della scheda
   Telecomando è la Home di sistema della TV.
+
+### Finestre esterne sopra Manager TV (v1.16.0)
+- Problema: con la conferma di installazione di un APK (o un'altra finestra di sistema) aperta
+  sopra Manager TV, il pad del telefono non la comandava. Il servizio di sistema continua a
+  indicare Manager TV come app in primo piano, quindi i tasti andavano al companion; Manager TV
+  li consegna solo alle proprie finestre e l'iniezione verso altre app richiede `INJECT_EVENTS`,
+  riservato al sistema (rifiutata, come confermano i log).
+- Decisione: la TV pubblica nello `status` il campo `covered` (`TvStatus.uiCovered`), vero quando
+  l'interfaccia è avviata ma nessuna finestra del processo ha il focus. Il controllo parte dai
+  cambi di focus dell'activity e dei dialog dell'app, con un breve ritardo (250 ms) perché il
+  focus si assesti sulla nuova finestra, e usa l'elenco delle finestre del processo
+  (`WindowInspector`, Android 10+; su 8–9 si considera sempre non coperta). Fermata l'activity
+  torna falso: decide di nuovo l'app in primo piano indicata dal sistema.
+- Il telefono, con `covered`, manda pad e tasti multimediali solo al servizio di sistema; senza
+  abbinamento il motivo è «abbinamento necessario». Un tasto arrivato comunque alla TV coperta
+  (telefono precedente alla v1.16 o stato non ancora ricevuto) non muove l'elenco nascosto: la
+  TV aggiorna lo stato e avvisa al massimo ogni 10 s di usare il telecomando della TV o di
+  abbinare il telefono.
+- Campo nuovo e facoltativo nel messaggio (assente = falso): retrocompatibile, versione MINOR.
+- Alternative scartate: risposta per singolo tasto con nuovo invio al sistema (doppia latenza e
+  nuovo tipo di messaggio); servizio di accessibilità sulla TV per iniettare i tasti
+  (permesso invasivo, da abilitare a mano, rischio di rifiuto); tutto al sistema quando abbinato
+  (cambierebbe la semantica del pad nell'elenco).
 
 ### App rapide
 - Netflix, Disney+, Prime Video e **Palinsesto** (app IcaroComix, variante TV
@@ -143,6 +166,11 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
   dell'utente nel frattempo.
 - Barra in basso realizzata con i pulsanti già in uso nel progetto, senza introdurre Material
   Components.
+- **Riquadro Manager TV (v1.17.0)**: quando l'apertura sulla TV riesce (comando arrivato
+  all'app TV, anche dopo l'attesa o tramite il servizio di sistema), il telefono passa alla
+  scheda File manager come con il pulsante in basso, scelta ricordata per l'avvio successivo.
+  Con apertura fallita o annullata resta sul Telecomando. La voce di menu «Apri sulla TV» non
+  cambia scheda. Richiesta tenuta nel ViewModel, così sopravvive a una rotazione durante l'attesa.
 - Sulla scheda Telecomando i tasti volume del telefono comandano la TV; senza alcun canale
   disponibile regolano il telefono. «Indietro» del telefono chiude l'app (l'Indietro della TV è
   sul pad).
@@ -168,6 +196,11 @@ nell'ordine indicato finché uno consegna il comando e traduce gli esiti in mess
 - Pressione lunga dal telefono (OK tenuto premuto per i menu contestuali): supportata dal
   protocollo, non ancora esposta nella UI.
 - Più TV abbinate contemporaneamente: oggi l'abbinamento è unico.
+- Conferma di installazione chiesta dal telefono che non risponde nemmeno al telecomando fisico
+  (dalla TV invece risponde): causa non ancora individuata, i due percorsi nel codice coincidono
+  salvo l'avvio da background tramite la finestra overlay. Dalla v1.16 il log della TV indica
+  quale percorso è stato usato e i cambi di focus; per chiudere serve anche il logcat di sistema
+  (`adb logcat` completo) durante la riproduzione del problema.
 - Tastiera del telefono verso i campi di testo delle altre app (IME del protocollo) non gestita.
 - Wake-on-LAN facoltativo per lo standby profondo, con MAC inserito a mano.
 - Verifica sulla TV dell'apertura di Palinsesto tramite il trampolino, con Manager TV in primo

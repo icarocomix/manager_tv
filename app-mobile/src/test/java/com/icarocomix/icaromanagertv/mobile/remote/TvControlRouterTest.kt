@@ -15,6 +15,7 @@ class TvControlRouterTest {
         override var playbackActive: Boolean = false,
         var accepts: Boolean = true,
         override var launchesApps: Boolean = false,
+        override var uiCovered: Boolean = false,
     ) : CompanionPort {
         val sent = mutableListOf<ClientMessage>()
         override fun send(message: ClientMessage): Boolean {
@@ -53,6 +54,20 @@ class TvControlRouterTest {
         assertEquals(CommandResult.Sent(Route.COMPANION), router.send(TvCommand.Nav(NavKey.LEFT)))
         assertEquals(listOf<ClientMessage>(ClientMessage.Key(RemoteKey.LEFT)), companion.sent)
         assertEquals(emptyList<Int>(), system.keys)
+    }
+
+    @Test
+    fun coveredManagerTvSendsPadToSystemOrAsksForPairing() = runBlocking {
+        // Conferma di installazione sopra Manager TV: il pad va al servizio di sistema.
+        val companion = FakeCompanion(connected = true, uiCovered = true)
+        val system = FakeSystem(foregroundApp = Protocol.TV_PACKAGE)
+        val router = TvControlRouter(companion, system, this, appCheckDelayMs = 0)
+        assertEquals(CommandResult.Sent(Route.SYSTEM), router.send(TvCommand.Nav(NavKey.OK)))
+        assertEquals(listOf(AtvKeys.DPAD_CENTER), system.keys)
+        assertEquals(emptyList<ClientMessage>(), companion.sent)
+        // Senza abbinamento il motivo è l'abbinamento mancante, non Manager TV scollegata.
+        val unpaired = TvControlRouter(companion, FakeSystem(availability = SystemAvailability.UNPAIRED), this, appCheckDelayMs = 0)
+        assertEquals(CommandResult.NotSent(CommandResult.Reason.NOT_PAIRED), unpaired.send(TvCommand.Nav(NavKey.OK)))
     }
 
     @Test

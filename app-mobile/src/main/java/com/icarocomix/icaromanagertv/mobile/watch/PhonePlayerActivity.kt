@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
@@ -21,7 +22,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -67,8 +67,11 @@ import kotlinx.coroutines.withContext
  * Gira in un task proprio (manifest) per il Picture-in-Picture: ridotta a finestrella, lascia
  * libera la `MainActivity` per comandare la TV, compreso avviare o fermare la riproduzione lì.
  *
- * Ciclo di vita: con l'activity non visibile e fuori dal PiP metto in pausa (niente audio
- * nascosto); chiusura della finestrella PiP, Indietro o «Chiudi» → fine della visione.
+ * Ciclo di vita (v1.17.0): durante la riproduzione di un video lo schermo resta acceso; se
+ * l'utente lo spegne la visione continua (si sente l'audio) grazie al servizio in primo piano
+ * [WatchPlaybackService], con Pausa/Chiudi nella notifica. Uscendo dall'app senza finestrella e
+ * con lo schermo acceso metto invece in pausa (niente audio nascosto). Chiusura della
+ * finestrella PiP, Indietro, «Chiudi» o Chiudi nella notifica → fine della visione.
  */
 @OptIn(UnstableApi::class)
 class PhonePlayerActivity : AppCompatActivity() {
@@ -107,6 +110,12 @@ class PhonePlayerActivity : AppCompatActivity() {
     private var firstFrameRendered = false
     private var playingWithoutFrameMs = 0L
     private var syncJob: Job? = null
+
+    /**
+     * Pausa decisa da me perché l'utente è uscito dall'app (schermo acceso, niente finestrella):
+     * finché dura la sincronizzazione non deve riprendere la riproduzione seguendo la TV.
+     */
+    private var pausedInBackground = false
     private val syncPolicy = TvSyncPolicy()
     private val syncClient = TvSyncClient()
 
@@ -154,6 +163,17 @@ class PhonePlayerActivity : AppCompatActivity() {
             }
         }
 
+        // Comandi della notifica: arrivano anche con lo schermo spento, quando l'activity è
+        // ferma ma viva (il servizio in primo piano tiene vivo il processo).
+        lifecycleScope.launch {
+            WatchPlayback.commands.collect { command ->
+                when (command) {
+                    WatchPlayback.Command.TOGGLE -> togglePlayback()
+                    WatchPlayback.Command.STOP -> stopViewing()
+                }
+            }
+        }
+
         if (!handleIntent(intent)) finish()
     }
 
@@ -166,6 +186,9 @@ class PhonePlayerActivity : AppCompatActivity() {
 
     /** Legge gettone e TV dall'intent e avvia la visione; false se l'intent non è valido. */
     private fun handleIntent(intent: Intent): Boolean {
+        // Tocco sulla notifica: riporto in vista la visione in corso, senza riavviarla. Con
+        // l'activity ricreata da zero non c'è più nulla da mostrare.
+        if (intent.action == ACTION_SHOW) return session != null
         val ticket = intent.getStringExtra(EXTRA_TICKET)?.let(StreamTicket::decode)
         val tv = readTv(intent)
         if (ticket == null || tv == null) {
@@ -278,6 +301,34 @@ class PhonePlayerActivity : AppCompatActivity() {
         p.setMediaItem(item, s.positionMs)
         p.prepare()
         p.playWhenReady = true
+        publishPlayback()
+    }
+
+    /**
+     * Stato per il servizio in primo piano (notifica e lock). «In riproduzione» anche durante
+     * caricamento e ritentativi: i lock servono proprio perché la rete regga a schermo spento.
+     */
+    private fun publishPlayback() {
+        val s = session
+        val p = player
+        val info = if (s == null || s.state == State.Stopped) {
+            null
+        } else {
+            val loading = p != null && p.playbackState != Player.STATE_IDLE
+            WatchPlayback.Info(s.ticket.name, p?.playWhenReady == true && (loading || s.state is State.Retrying))
+        }
+        WatchPlayback.publish(this, info)
+    }
+
+    /** Pausa/Riprendi dalla notifica: come i controlli a schermo, quindi vale anche per la TV se sincronizzata. */
+    private fun togglePlayback() {
+        val controls = playerView.player ?: return
+        if (controls.playWhenReady) {
+            controls.pause()
+        } else {
+            pausedInBackground = false
+            controls.play()
+        }
     }
 
     private fun startTicking() {
@@ -300,7 +351,10 @@ class PhonePlayerActivity : AppCompatActivity() {
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                 sendSyncCommand(Protocol.CMD_PAUSE)
             }
+            publishPlayback()
         }
+
+        override fun onPlaybackStateChanged(playbackState: Int) = publishPlayback()
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val p = player ?: return
@@ -308,6 +362,8 @@ class PhonePlayerActivity : AppCompatActivity() {
                 session?.onPlaying(p.currentPosition)
                 hideProblems()
             }
+            // Video in riproduzione: lo schermo non va in standby (in pausa sì, come ogni player).
+            playerView.keepScreenOn = isPlaying && session?.ticket?.kind == EntryKind.VIDEO
             updatePipParams()
         }
 
@@ -391,6 +447,8 @@ class PhonePlayerActivity : AppCompatActivity() {
 
     private fun scheduleRetry(state: State.Retrying) {
         retryJob?.cancel()
+        // Il player è fermo ma la visione no: tengo i lock durante l'attesa del tentativo.
+        publishPlayback()
         retryingView.text = getString(R.string.watch_retrying, state.attempt, PhoneWatchSession.RetryPolicy().maxAttempts)
         retryingView.visibility = View.VISIBLE
         errorPanel.visibility = View.GONE
@@ -412,6 +470,7 @@ class PhonePlayerActivity : AppCompatActivity() {
 
     private fun showFailure(state: State.Failed, messageRes: Int? = null) {
         retryJob?.cancel()
+        publishPlayback()
         retryingView.visibility = View.GONE
         errorText.setText(
             messageRes ?: when (state.reason) {
@@ -435,18 +494,16 @@ class PhonePlayerActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ sincronizzazione
 
     /**
-     * Ciclo di sincronizzazione: attivo solo con l'activity visibile, finestrella compresa (in PiP
-     * resta STARTED). Fuori vista il player è in pausa e il ciclo si ferma; al ritorno riparte e
-     * riallinea il telefono alla TV.
+     * Ciclo di sincronizzazione: attivo per tutta la visione, anche a schermo spento (v1.17.0:
+     * l'audio continua e deve seguire pause e salti della TV). Con la pausa per uscita dall'app
+     * ([pausedInBackground]) i giri non agiscono; al ritorno il primo giro riallinea il telefono.
      */
     private fun startSyncLoop() {
         if (syncJob?.isActive == true) return
         syncJob = lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (isActive && syncMode) {
-                    syncOnce()
-                    delay(SYNC_INTERVAL_MS)
-                }
+            while (isActive && syncMode) {
+                if (!pausedInBackground) syncOnce()
+                delay(SYNC_INTERVAL_MS)
             }
         }
     }
@@ -593,6 +650,8 @@ class PhonePlayerActivity : AppCompatActivity() {
     }
 
     private fun releasePlayer() {
+        WatchPlayback.publish(this, null)
+        playerView.keepScreenOn = false
         retryJob?.cancel()
         stopSyncLoop()
         tickJob?.cancel()
@@ -661,10 +720,28 @@ class PhonePlayerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Di nuovo visibile dopo una pausa per uscita dall'app: nel modo sincronizzato il giro
+        // successivo riallinea il telefono alla TV e riprende se la TV riproduce.
+        pausedInBackground = false
+    }
+
     override fun onStop() {
         super.onStop()
-        // Non visibile e non in PiP: pausa, la visione resta pronta a riprendere.
-        if (!isInPipMode()) player?.pause()
+        if (isInPipMode()) return
+        // Schermo spento (tasto di accensione o spegnimento automatico): la visione continua e si
+        // sente l'audio, come chiesto per l'ascolto in tasca; il servizio tiene vivi CPU e Wi-Fi.
+        if (!getSystemService(PowerManager::class.java).isInteractive) {
+            Log.i(TAG, "Schermo spento: la visione continua in audio")
+            return
+        }
+        // Uscita dall'app senza finestrella: pausa solo locale (non inoltrata alla TV), la
+        // visione resta pronta a riprendere.
+        if (player?.playWhenReady == true) {
+            pausedInBackground = true
+            player?.pause()
+        }
     }
 
     override fun onDestroy() {
@@ -682,6 +759,9 @@ class PhonePlayerActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "PhonePlayer"
+
+        /** Riporta in vista la visione in corso (tocco sulla notifica del servizio). */
+        private const val ACTION_SHOW = "com.icarocomix.icaromanagertv.mobile.watch.SHOW"
 
         private const val EXTRA_TICKET = "ticket"
         private const val EXTRA_TV_ID = "tv_id"
@@ -715,6 +795,9 @@ class PhonePlayerActivity : AppCompatActivity() {
                 .putExtra(EXTRA_TV_NAME, tv.name)
                 .putExtra(EXTRA_TV_HOST, tv.host)
                 .putExtra(EXTRA_TV_PORT, tv.port)
+
+        fun showIntent(context: Context): Intent =
+            Intent(context, PhonePlayerActivity::class.java).setAction(ACTION_SHOW)
 
         private fun readTv(intent: Intent): TvEndpoint? {
             val id = intent.getStringExtra(EXTRA_TV_ID) ?: return null

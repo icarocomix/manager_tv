@@ -36,7 +36,8 @@ supportati e input malformati sono gestiti in modo esplicito.
 | Avvio sulla TV di un altro file mentre il telefono guarda | Sincronizzato: segue il nuovo file dal punto della TV; indipendente: nessuno | Normale apertura dall'elenco o dal Telecomando, con il telefono in Picture-in-Picture |
 | Chiudi / Indietro / chiusura della finestrella sul telefono | Player rilasciato, connessione HTTP chiusa, stato finale | Nessuno: nessun messaggio inviato |
 | Stop / chiusura del player sulla TV | Sincronizzato: prosegue da solo, sganciato (avviso); indipendente: nessuno | Player chiuso come prima |
-| Telefono fuori vista e non in finestrella | Pausa locale, sincronizzazione sospesa; al ritorno si riallinea alla TV | Nessuno |
+| Schermo del telefono spento | La visione continua in audio, sincronizzazione compresa; Pausa/Riprendi dalla notifica valgono anche per la TV se sincronizzato | Come per i comandi del telefono |
+| Telefono fuori vista, schermo acceso e non in finestrella | Pausa locale, sincronizzazione sospesa; al ritorno si riallinea alla TV | Nessuno |
 | Rete interrotta, TV con nuovo IP | Ritentativi dalla posizione raggiunta, con l'indirizzo più recente della stessa TV | Nessuno |
 | Disco scollegato | Gettoni dei file di quel disco ritirati → errore definitivo «riapri dall'elenco» | Torna alla radice come prima |
 
@@ -61,7 +62,9 @@ sostituisce il file e azzera lo stato.
 | Lettura SAF | `openFileDescriptor` con canale posizionabile; lettura a vuoto solo come ripiego | `openInputStream`: un salto a fine film leggerebbe tutti i byte precedenti |
 | Lunghezza del file | Dal descrittore aperto, non dall'elenco | Dimensione dell'elenco: può essere vecchia; un `Content-Length` errato blocca il player a fine file |
 | Player del telefono | Activity dedicata con ExoPlayer Media3 1.10.0 (stessa versione della TV), task proprio e Picture-in-Picture | Schermata nella `MainActivity`: il file manager non sarebbe usabile durante la visione |
-| Background del telefono | PiP automatico uscendo con un video in riproduzione; fuori dal PiP e non visibile → pausa | Servizio multimediale per l'audio in background: fuori obiettivo, aumenta complessità e permessi |
+| Background del telefono | Dalla v1.17: schermo sempre acceso mentre un video è in riproduzione; schermo spento (tasto o timeout) → la visione continua in audio; uscita con Home → PiP automatico; uscita senza PiP a schermo acceso → pausa solo locale | Fino alla v1.16 ogni uscita senza PiP, compreso lo spegnimento dello schermo, metteva in pausa: lo standby interrompeva la visione |
+| Audio a schermo spento | Servizio in primo piano `mediaPlayback` (`WatchPlaybackService`) che non possiede il player: notifica con Pausa/Riprendi e Chiudi (tocco = ritorno alla visione), wake lock parziale e Wi-Fi lock a bassa latenza solo durante riproduzione e ritentativi. Il ciclo di sincronizzazione con la TV resta attivo a schermo spento (pausa e salti della TV seguiti anche in tasca) | `MediaSessionService` con il player nel servizio: riscrittura di PiP, PlayerView e sincronizzazione; wake mode di ExoPlayer: non copre libVLC |
+| Video dopo lo standby | libVLC, alla distruzione della superficie (schermo spento), scollega da sé l'uscita video e non la ricollega; PlayerView non ripassa la stessa SurfaceView al player. `VlcPlayer` osserva la superficie e alla sua ricreazione ricollega l'uscita e riattiva la traccia video (vale anche sulla TV, ritorno da Home) | Ricreare il player al ritorno: interruzione dell'audio e ricaricamento del flusso |
 | Aggancio dal player della TV | Visione sincronizzata continua (v1.15): l'uso reale è spostare la visione, non guardarne due copie sfasate | Istantanea iniziale e sessioni indipendenti (v1.14): il telefono partiva in ritardo del tempo di caricamento e poi derivava; pausa o salto su un lato non valevano per l'altro |
 | Canale della sincronizzazione | Interrogazione HTTP dal player del telefono, ~1 s, timeout 2 s, giri persi ignorati | WebSocket del file manager: vive nella `MainActivity` e si chiude 30 s dopo che va in background, cioè proprio durante la visione sul telefono; spinta dalla TV: richiederebbe un canale indirizzato |
 | Posizione della TV | La TV estrapola la propria copia di stato all'istante della risposta (orologio monotono, velocità, solo se in avanzamento effettivo); il telefono aggiunge metà del tempo di andata e ritorno e il tempo dalla ricezione; stima scartata oltre 800 ms di andata e ritorno | Orologi assoluti dei due dispositivi: non sincronizzati; copia di stato grezza: fino a 1 s di ritardo |
@@ -140,7 +143,11 @@ Decisioni:
 - Carico sul disco: due letture contemporanee di un 4K ad alto bitrate da USB 2.0 possono causare
   stalli sulla TV. Da misurare con i log degli stalli; eventuale limite di letture contemporanee.
 - Banda Wi-Fi verso il telefono per i remux 4K: nessuna transcodifica possibile sulla TV.
-- Audio in background sul telefono senza finestrella (servizio multimediale): non previsto.
+- Audio in background uscendo dall'app a schermo acceso senza finestrella: resta la pausa;
+  controlli sulla schermata di blocco e cuffie Bluetooth (MediaSession) non ancora esposti, la
+  notifica offre solo Pausa/Riprendi e Chiudi.
+- Verifica sull'hardware: consumo e tenuta del Wi-Fi a schermo spento per un intero film, sui
+  telefoni con risparmio energetico aggressivo (eventuale esclusione dall'ottimizzazione batteria).
 - Precisione reale dell'allineamento: dipende dalla latenza audio dei due dispositivi (Bluetooth
   sul telefono aggiunge 150–300 ms non compensati) e dalla regolarità del Wi-Fi; da misurare.
 - Riaggancio dopo che la TV ha chiuso il player: oggi il telefono resta sganciato per il resto

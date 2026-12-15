@@ -26,6 +26,12 @@ data class RoutingContext(
     val foregroundApp: String?,
     /** Manager TV collegata e abbastanza recente da aprire app per pacchetto (v1.13). */
     val companionLaunchesApps: Boolean = false,
+    /**
+     * Manager TV segnala (v1.15.3) che sopra la sua interfaccia c'è una finestra esterna con il
+     * focus (conferma di installazione di un APK, finestre di sistema): non può consegnarle i
+     * tasti, quindi vanno al servizio di sistema anche se l'app in primo piano risulta Manager TV.
+     */
+    val companionUiCovered: Boolean = false,
 )
 
 /**
@@ -33,7 +39,8 @@ data class RoutingContext(
  *
  * - tasti di navigazione: al companion quando Manager TV è in primo piano sulla TV (o se l'app in
  *   primo piano non è nota e il companion è collegato), perché nell'elenco hanno una semantica
- *   propria (Sinistra risale, OK apre); in ogni altra app vanno al sistema come eventi D-pad veri;
+ *   propria (Sinistra risale, OK apre); in ogni altra app, o con una finestra esterna sopra
+ *   Manager TV ([RoutingContext.companionUiCovered]), vanno al sistema come eventi D-pad veri;
  * - tasti multimediali: al companion solo se il suo player integrato è attivo e Manager TV è in
  *   primo piano, altrimenti al sistema (che li consegna all'app in riproduzione);
  * - volume: al sistema (vale per qualunque app e anche per l'audio via HDMI-CEC), con il
@@ -50,7 +57,7 @@ object RoutingPolicy {
     fun routes(command: TvCommand, ctx: RoutingContext): List<Route> {
         val tvAppInFront = ctx.foregroundApp == Protocol.TV_PACKAGE
         val foregroundUnknown = ctx.foregroundApp == null
-        val companionOwnsKeys = ctx.companionConnected && (tvAppInFront || foregroundUnknown)
+        val companionOwnsKeys = ctx.companionConnected && !ctx.companionUiCovered && (tvAppInFront || foregroundUnknown)
 
         val preferred = when (command) {
             is TvCommand.Nav -> if (companionOwnsKeys) listOf(Route.COMPANION, Route.SYSTEM) else listOf(Route.SYSTEM)

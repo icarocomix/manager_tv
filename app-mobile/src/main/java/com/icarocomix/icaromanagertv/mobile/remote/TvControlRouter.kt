@@ -14,6 +14,9 @@ interface CompanionPort {
     /** La TV collegata sa aprire app per pacchetto (messaggio `launch`, v1.13). */
     val launchesApps: Boolean get() = false
 
+    /** La TV segnala una finestra esterna con il focus sopra Manager TV (v1.15.3). */
+    val uiCovered: Boolean get() = false
+
     /** Non bloccante: false se il collegamento non c'è. */
     fun send(message: ClientMessage): Boolean
 }
@@ -69,6 +72,7 @@ class TvControlRouter(
         system = system.availability,
         foregroundApp = system.foregroundApp,
         companionLaunchesApps = companion.connected && companion.launchesApps,
+        companionUiCovered = companion.connected && companion.uiCovered,
     )
 
     suspend fun send(command: TvCommand): CommandResult {
@@ -140,8 +144,11 @@ class TvControlRouter(
     private fun missingReason(command: TvCommand, ctx: RoutingContext): CommandResult.Reason {
         // Nessun canale utilizzabile: se il comando ha bisogno del sistema e manca
         // l'abbinamento lo dico, altrimenti manca il companion.
+        // Con una finestra esterna sopra Manager TV anche pad e tasti multimediali richiedono il
+        // sistema: senza abbinamento manca proprio quello.
         val needsSystem = command.companionMessage == null || !ctx.companionConnected ||
-            (command is TvCommand.LaunchApp && !ctx.companionLaunchesApps)
+            (command is TvCommand.LaunchApp && !ctx.companionLaunchesApps) ||
+            (ctx.companionUiCovered && (command is TvCommand.Nav || command is TvCommand.Media))
         return if (needsSystem && ctx.system == SystemAvailability.UNPAIRED) {
             CommandResult.Reason.NOT_PAIRED
         } else {

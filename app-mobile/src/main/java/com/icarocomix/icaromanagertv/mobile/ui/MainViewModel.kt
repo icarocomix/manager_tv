@@ -63,12 +63,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Apertura dell'app sulla TV, anche quando è chiusa (vedi [TvStarter]). */
     val starter = TvStarter(application, client, viewModelScope, pairingStore, atvIdentity, systemRemote)
 
+    /**
+     * Apertura di Manager TV chiesta dal riquadro del Telecomando (v1.17.0): riuscita l'apertura
+     * sulla TV, anche il telefono passa al file manager. Tenuta qui e non nell'activity perché
+     * l'esito può arrivare dopo una rotazione dello schermo.
+     */
+    private var filesAfterOpen = false
+
+    fun openManagerOnTv() {
+        filesAfterOpen = true
+        starter.openOnTv()
+    }
+
+    /** Da chiamare all'esito dell'apertura: true se il telefono deve passare al file manager. */
+    fun consumeFilesAfterOpen(success: Boolean): Boolean {
+        val pending = filesAfterOpen
+        filesAfterOpen = false
+        return pending && success
+    }
+
     private val companionPort = object : CompanionPort {
         override val connected: Boolean get() = client.connection.value is Connection.Connected
         override val playbackActive: Boolean get() = client.playback.value.active
         override val launchesApps: Boolean
             get() = (client.connection.value as? Connection.Connected)
                 ?.let { AppVersions.atLeast(it.serverVersion, AppVersions.APP_LAUNCH) } == true
+        override val uiCovered: Boolean get() = client.status.value?.uiCovered == true
         override fun send(message: ClientMessage): Boolean = client.send(message)
     }
 

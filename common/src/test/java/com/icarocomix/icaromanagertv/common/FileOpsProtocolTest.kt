@@ -27,6 +27,7 @@ class FileOpsProtocolTest {
             opText = "Copia di «Film.mkv»",
             opPermille = 437,
             opCancelable = true,
+            uiCovered = true,
         )
         assertEquals(ServerMessage.StatusMsg(status), ProtocolCodec.decodeServer(ProtocolCodec.encode(ServerMessage.StatusMsg(status))))
         assertEquals(
@@ -42,6 +43,8 @@ class FileOpsProtocolTest {
         // Campi assenti: sincronizzazione attiva, appunti vuoti.
         assertTrue(decoded.status.synced)
         assertEquals(0, decoded.status.clipCount)
+        // Server precedente alla v1.15.3: nessuna finestra esterna sopra l'interfaccia.
+        assertFalse(decoded.status.uiCovered)
     }
 
     @Test
